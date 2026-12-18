@@ -1,0 +1,42 @@
+# Reviewed baseline only. Add explicit exceptions for new files after review.
+*
+!/.gitignore
+!/README.md
+!/CHANGELOG.md
+!/docs/
+!/docs/Architecture.md
+!/docs/Installation.md
+!/docs/User-Guide.md
+!/docs/Integration-Interface.md
+!/docs/Security.md
+!/docs/Verification-Summary.md
+!/docs/Known-Limitations.md
+!/src/
+!/src/dms/
+!/src/dms/__init__.py
+!/src/dms/__main__.py
+!/src/dms/library.py
+!/src/dms/registry.py
+!/src/dms/storage.py
+!/src/dms/web.py
+!/src/dms/web_views.py
+!/src/dms/static/
+!/src/dms/static/register.js
+!/src/dms/static/dms.css
+!/tests/
+!/tests/fixtures.py
+!/tests/http_suite.py
+!/tests/run.sh
+!/tests/run_http.sh
+!/tests/runner.py
+!/tests/seed_interactive.py
+!/tests/test_dms.py
+!/tests/fixtures/
+!/tests/fixtures/manifest.json
+!/tests/fixtures/[0-5]/
+!/tests/fixtures/0/Project Context.md
+!/tests/fixtures/1/Project Context.md
+!/tests/fixtures/2/Project Context v1.1.md
+!/tests/fixtures/3/Requirements.md
+!/tests/fixtures/4/Reference.pdf
+!/tests/fixtures/5/revision.json

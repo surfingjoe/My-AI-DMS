@@ -1,0 +1,282 @@
+"""HTTP-specific cases, kept separate from offline DV discovery."""
+import http.client
+import re
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.parse import urlencode
+from unittest.mock import patch
+
+from dms import DocumentLibrary
+from dms.web import server
+from fixtures import files
+
+
+def audit(event,args):
+    if event in ('socket.connect','socket.bind'):
+        print(event,args[1])
+        if args[1][0] != '127.0.0.1':
+            raise AssertionError('Non-loopback address')
+
+
+class Browser(unittest.TestCase):
+    def test_UE26_27_28_29_DV053(self):
+        p = self.register()
+        self.post(p+'/revise',file=('updated.txt',b'updated'),note='Keep this')
+        other = self.register(3,new='Elsewhere')
+        before = self.lib.document_history(p.split('/')[-1])
+        path = p+'/delete'
+        self.assertIn(b'Delete Document',self.request(p))
+        page = self.request(path)
+        for text in ('Context','Projects','<dd>2</dd>','recoverable Trash','>Delete</button>'):
+            self.assertIn(text.encode(),page)
+        cancel = re.search(b'href="([^"]+)">Cancel</a>',page)[1].decode()
+        self.assertEqual(cancel,p)
+        self.request(cancel)
+        self.assertEqual(before,self.lib.document_history(p.split('/')[-1]))
+        self.assertFalse(self.lib.trash.exists())
+        proof = re.search(b'name="proof" value="([^"]+)"',page)[1].decode()
+        self.post(path,400,proof=proof)
+        self.post(path,403,confirm='delete',proof=proof,token='invalid')
+        self.post(other+'/delete',400,confirm='delete',proof=proof)
+        self.post(p+'/revise',file=('third.txt',b'third'))
+        self.post(path,400,confirm='delete',proof=proof)
+        proof = re.search(b'name="proof" value="([^"]+)"',self.request(path))[1].decode()
+        self.post(path,confirm='delete',proof=proof)
+        home = self.headers['Location']
+        self.assertTrue(home.startswith('/?'))
+        listing = self.request(home)
+        self.assertIn(b'Moved Context',listing)
+        self.assertIn(other.encode(),listing)
+        self.assertNotIn(p.encode(),listing)
+        self.assertNotIn(p.encode(),self.request('/?q=Context'))
+        self.assertEqual((self.lib.trash/p.split('/')[-1]/'document/0002/original/updated.txt').read_bytes(),b'updated')
+        for suffix in ('','/current','/revisions/1','/revisions/2/download'):
+            self.assertIn(b'Document deleted',self.request(p+suffix,410))
+        new = self.register()
+        self.assertNotEqual(p,new)
+        self.assertIn(b'Document deleted',self.request(p,410))
+        self.assertEqual(self.request(new+'/revisions/1/download'),files[0].read_bytes())
+
+    def test_UE05_23_home(self):
+        self.register()
+        conflict = self.post('/register',400,('x.txt',b'copy'),existing='Projects',**self.meta)
+        for item in ('Cannot register document','Context','Projects','different name','Submit revision'):
+            self.assertIn(item.encode(),conflict)
+        self.assertEqual(len(self.lib.list_documents()),1)
+        with patch.object(self.http.library,'list_documents',side_effect=PermissionError('/private/secret')):
+            denied = self.request('/',503)
+        self.assertIn(b'Cannot load the registry',denied)
+        self.assertIn(b'Access denied',denied)
+        for page in (denied,conflict,self.request('/'),self.request('/register'),self.request('/verify')):
+            self.assertIn(b'<a href="/">Home</a>',page)
+            self.assertNotIn(str(self.root).encode(),page)
+            self.assertNotIn(b'/private/',page)
+        self.assertIn(b'Choose an existing location',self.post('/register',400,('x.txt',b'x'),
+                                                              existing='unknown',**self.meta))
+
+    def test_UE02(self):
+        form = self.request('/register')
+        self.assertIn(b'<script defer src="/register.js">',form)
+        self.assertIn("script-src 'self'",self.headers['Content-Security-Policy'])
+        self.assertIn(b'file.files[0].name',self.request('/register.js'))
+        p = self.register()
+        self.assertNotIn(b'register.js',self.request(p+'/edit'))
+        self.assertNotIn(b'register.js',self.request(p+'/revise'))
+
+    def test_UE15_16(self):
+        import json
+        import sqlite3
+        p = self.register()
+        key = p.split('/')[-1]
+        for n in (2,3):
+            self.post(p+'/revise',file=(f'file{n}.txt',b'text'),note=f'Change {n}')
+        before, revisions = self.lib.document_history(key)
+        self.post(p+'/edit',name='Revised title',purpose='Research',associations='Project: Alpha')
+        confirmation = self.request(self.headers['Location'])
+        after, updated = self.lib.document_history(key)
+        self.assertEqual(after,dict(before,document_name='Revised title'))
+        folder = self.lib.home/'Projects/Revised title'
+        self.assertEqual(json.loads((folder/'document.json').read_text()),after)
+        with sqlite3.connect(self.lib.db) as db:
+            self.assertEqual(db.execute('SELECT document_name FROM documents WHERE document_id=?',(key,)).fetchone(),('Revised title',))
+        for old,new in zip(revisions,updated,strict=True):
+            self.assertEqual(old,dict(new,storage_path=old['storage_path']))
+        self.assertIn(b'Revised title',self.request('/'))
+        for page in (confirmation,self.request(p),self.request(p+'/current'),self.request(p+'/revisions/1')):
+            self.assertIn(b'<h1>Revised title</h1>',page)
+            self.assertIn(b'<a href="/">Home</a>',page)
+        rows = re.findall(b'<tr>(.*?)</tr>',confirmation,re.S)
+        for n in (2,3):
+            row = next(row for row in rows if f'file{n}.txt'.encode() in row)
+            self.assertIn(f'Change {n}'.encode(),row)
+            self.assertNotIn(f'Change {5-n}'.encode(),row)
+        self.assertEqual(self.request(p+'/revisions/1/download'),files[0].read_bytes())
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir='data')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.lib = DocumentLibrary(self.root/'lib')
+        self.lib.init()
+        (self.lib.home/'Projects').mkdir()
+        self.http = server(self.lib.root,0)
+        self.assertEqual(self.http.server_address[0],'127.0.0.1')
+        self.port = self.http.server_port
+        self.origin = f'http://127.0.0.1:{self.port}'
+        thread = threading.Thread(target=self.http.serve_forever,args=(0.02,))
+        thread.start()
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(self.http.shutdown)
+        form = self.request('/register')
+        self.token = re.search(b'name="token" value="([^"]+)"',form)[1].decode()
+        self.meta = dict(name='Context',purpose='Research',associations='Project: Alpha')
+
+    def request(self,path,status=200,body=None,method=None,**headers):
+        from contextlib import closing
+        with closing(http.client.HTTPConnection("127.0.0.1",self.port,timeout=60)) as conn:
+            conn.request(method or ('POST' if body is not None else 'GET'),path,body,headers)
+            resp = conn.getresponse()
+            self.headers = resp.headers
+            data = resp.read()
+            self.assertEqual(status,resp.status,data[:500])
+            return data
+
+    def post(self,path,status=303,file=None,**values):
+        values.setdefault('token',self.token)
+        if file:
+            filename,data = file
+            body = b''
+            for k,value in values.items():
+                body += f'--testboundary\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{value}\r\n'.encode()
+            body += f'--testboundary\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+            body += data+b'\r\n--testboundary--\r\n'
+            mime = 'multipart/form-data; boundary=testboundary'
+        else:
+            body,mime = urlencode(values),'application/x-www-form-urlencoded'
+        return self.request(path,status,body,Origin=self.origin,**{'Content-Type':mime})
+
+    def register(self,i=0,**location):
+        self.post('/register',file=(files[i].name,files[i].read_bytes()),
+                  **self.meta,**(location or {'existing':'Projects'}))
+        url = self.headers['Location']
+        self.assertIn(b'Accepted revision 1',self.request(url))
+        return url.split('?')[0]
+
+    def test_HV001_002_003_004_005_007_008_026(self):
+        self.assertIn(b'body',self.request('/dms.css'))
+        a = self.register()
+        b = self.register(3,new='Notebooks/Research')
+        self.assertNotEqual(a,b)
+        for query in ('q=research','q=context','association=Project%3A+Alpha'):
+            self.assertIn(b'2 of 2',self.request('/?'+query))
+        listing = self.request('/?location=Projects')
+        self.assertIn(a.encode(),listing)
+        self.assertNotIn(b.encode(),listing)
+        self.assertNotIn(b'https://',listing)
+        self.assertIn(b'Requirements.md',self.request(b))
+        self.assertNotIn(b'Projects/Context',self.request('/register'))
+
+    def test_HV006_016_017_018_019(self):
+        self.register()
+        outside = self.root/'outside'
+        outside.mkdir()
+        file = ('a.txt',b'hello')
+        for opts in ({},{'existing':'Projects'},{'new':'../outside'},
+                     {'new':str(outside)},{'new':'Projects/Context/0001/original'}):
+            self.post('/register',400,file,**self.meta,**opts)
+        for name in ('../bad','a\\bad','/bad',''):
+            self.post('/register',400,(name,b'x'),**self.meta,new='Here')
+        self.request('/register',400,b'bad',Origin=self.origin,
+                     **{'Content-Type':'multipart/form-data; boundary=missing'})
+        self.request('/documents/bad',404)
+        self.request('/register',501,method='PUT')
+        self.request('/',403,Host='other')
+        self.request('/verify',403,b'x',Origin='http://other')
+        self.post('/verify',403,token='bad')
+        self.request('/recovery',404)
+        (self.lib.home/'link').symlink_to(outside)
+        self.post('/register',400,file,new='link',**self.meta)
+        self.assertEqual(list(outside.iterdir()),[])
+
+    def test_HV009_010_011_012_027(self):
+        p = self.register()
+        self.assertIn(b'UUID',self.request(p+'/revise'))
+        for i in (1,2):
+            self.post(p+'/revise',file=(files[i].name,files[i].read_bytes()),note='Changes' if i==1 else '')
+            url = self.headers['Location']
+            self.assertIn(f'Accepted revision {i+1}'.encode(),self.request(url))
+            self.assertIn(b'Changes',self.request(url))
+        self.assertEqual(len(self.lib.list_revisions(p.split('/')[-1])),3)
+        for i in range(3):
+            self.assertEqual(files[i].read_bytes(),self.request(p+f'/revisions/{i+1}/download'))
+            self.assertIn('attachment',self.headers['Content-Disposition'])
+        self.assertIn(b'Expanded',self.request(p+'/current'))
+        pdf = self.register(4,new='PDF')
+        self.assertEqual(files[4].read_bytes(),self.request(pdf+'/current'))
+        self.assertEqual(self.headers['Content-Type'],'application/pdf')
+
+    def test_HV013_014_015_019(self):
+        p = self.register()
+        self.request(p+'/edit')
+        self.post(p+'/edit',name='Renamed',purpose='<script>test</script>',associations='Extra')
+        self.request(p+'/relocate')
+        self.post(p+'/relocate',new='Archive')
+        html = self.request(p)
+        for expected in (b'Renamed',b'&lt;script&gt;',b'Extra',b'Archive'):
+            self.assertIn(expected,html)
+        self.assertEqual(files[0].read_bytes(),self.request(p+'/revisions/1/download'))
+        self.post(p+'/revise',file=('note.txt',b'<script>alert(1)</script>'))
+        self.assertIn(b'&lt;script&gt;',self.request(p+'/current'))
+        self.post(p+'/revise',file=('active.html',b'<script>'))
+        self.request(p+'/current')
+        self.assertIn('attachment',self.headers['Content-Disposition'])
+
+    def test_HV018_large(self):
+        data = bytes(range(256))*106496+b'\r\n'
+        print('upload bytes',len(data))
+        self.post('/register',file=('résumé.bin',data),**self.meta,existing='Projects')
+        p = self.headers['Location'].split('?')[0]
+        self.assertEqual(data,self.request(p+'/revisions/1/download'))
+        self.assertIn('r%C3%A9sum%C3%A9.bin',self.headers['Content-Disposition'])
+
+    def test_HV020_021(self):
+        p = self.register()
+        self.request('/verify')
+        original = next(self.lib.home.rglob('Project Context.md'))
+        database = self.lib.db.read_bytes()
+        original.write_bytes(b'altered')
+        self.assertIn(b'Integrity failure',self.request(p+'/current',400))
+        for state in ('present','absent','corrupt'):
+            if state=='absent':
+                self.lib.db.unlink()
+            if state=='corrupt':
+                self.lib.db.write_bytes(b'broken')
+            self.assertIn(b'Integrity failure',self.post('/verify',200))
+        self.lib.db.unlink()
+        self.lib.db.write_bytes(database)
+        original.unlink()
+        self.assertIn(b'Missing',self.post('/verify',200))
+        self.assertIn(b'Missing',self.request(p+'/revisions/1/download',400))
+
+    def test_HV025(self):
+        p = self.register()
+        # Browser requests use the same application locking path.
+        with patch.object(self.http.library,'lock',wraps=self.http.library.lock) as calls:
+            self.request(p+'/current')
+            self.post(p+'/revise',file=('second.txt',b'second'))
+            self.assertIn(True,[c.args[0] for c in calls.call_args_list if c.args])
+            self.assertTrue(any(not c.args for c in calls.call_args_list))
+        extra = self.lib.home/'Projects/Context/0003'
+        extra.mkdir()
+        self.assertIn(b'Ambiguous',self.post(p+'/revise',400,('third.txt',b'third')))
+        self.assertTrue(extra.is_dir())
+        self.assertFalse(list(extra.iterdir()))
+
+
+if __name__ == '__main__':
+    sys.addaudithook(audit)
+    unittest.main(verbosity=2)

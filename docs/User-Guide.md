@@ -1,0 +1,40 @@
+# Working with documents
+
+After [installation](Installation.md), use the same shell and empty evaluation root. Define a shell helper and capture the registration UUID from the JSON response.
+
+```sh
+dms_local() { .venv/bin/python -m dms --root "$root" "$@"; }
+registration=$(dms_local register 'tests/fixtures/0/Project Context.md' Context Projects/Test Planning --associations Test --note Initial)
+key=$(printf '%s' "$registration" | .venv/bin/python -c 'import json,sys; print(json.load(sys.stdin)["document_id"])')
+dms_local list --location Projects/Test --association Test --purpose Planning
+dms_local show "$key"
+dms_local reference "$key"
+dms_local revise "$key" 'tests/fixtures/1/Project Context.md' --note 'Updated context'
+dms_local history "$key"
+exports=$(mktemp -d)
+dms_local retrieve "$key" "$exports/first.md" --sequence 1
+dms_local retrieve "$key" "$exports/current.md"
+dms_local rename "$key" Overview
+dms_local update "$key" 'Project overview'
+dms_local associate "$key" Test Planning
+dms_local relocate "$key" Projects/Archive
+```
+
+Save the UUID or urn:uuid reference. Filters are optional exact matches. A name must be free at its location. Use slash-separated relative locations without empty, dot or parent components. Avoid document.json as a name or location component. Associations are labels. The command replaces the set and omitting labels clears it. Notes belong to the submitted revision. Metadata edits create no revision. Export requires a new path outside the root.
+
+## Browser
+
+Filter the registry by name or purpose text, location and association. Register with a file, name, purpose and location. Enter associations one per line. Open a registration to bookmark its UUID page, edit, relocate, submit with a note or inspect history. Current follows the current sequence. Select a specific revision for a stable submission. Text and Markdown display as escaped text, apparent PDFs open inline where supported and other formats download. Use Download for exact bytes. Verify checks files independently of SQLite.
+
+## Delete and restore
+
+Run `dms_local delete "$key"` to preview and exit nonzero with no change. Check the name, location, count and UUID. After approval use `dms_local delete "$key" --confirm`. In the UI review the confirmation and cancel or confirm. All revisions leave active use together. Old browser document links return 410 while the slot exists. Reusing the name creates a different UUID.
+
+For authorized recovery stop other operations, back up the entire root and inspect Trash/<UUID>/deletion.json, verify and reconcile. Run `dms_local restore "$key" --confirm`. If occupied, choose a free location using `--location Projects/Recovered`. Never overwrite a replacement. Check show, history, saved reference, exported hashes, verify and reconcile afterward. Trash browsing and restoration have no web interface.
+
+## Recovery
+
+1. Preserve a full copy before intervention. Run `dms_local verify` for active and retained integrity, then `dms_local reconcile` for SQL differences, pending deletions and staging. Review .dms/integrity.log. Leave locks, ambiguous folders and SQLite journals intact.
+2. With sound authority and reviewed differences, `dms_local reconcile --repair` updates SQL, including removing stale rows after a completed Trash move. This leaves retained content deleted. For an intent with the original still active, inspect the intact registration before authorizing restore to cancel deletion. For interrupted restore repeat the recorded destination. After slot archival reconcile any missing SQL update.
+3. For missing or unusable SQL, `dms_local rebuild` creates a candidate, checks SQLite integrity, foreign keys and inventory, and normally installs only a clean result. Sidecars block replacement. Preserve previous-* backups. With issues the default leaves a separate candidate. Only after explicit review, `rebuild --allow-incomplete` permits verified records alone. Check installed even on nonzero exit. Never use this to bypass deletion conflicts.
+4. If authority is damaged, stop and investigate against a known-good independent backup. Reconstruction cannot recreate lost bytes, adopt stray revisions or infer missing Trash records.
