@@ -13,3 +13,28 @@ The December 17, 2026 evaluation records describe three stages.
 3. DM-13 added recoverable whole-document deletion, retained identity checks and controlled CLI and Python restoration.
 
 December 18 preparation added consolidated documentation, repository exclusions and a fresh regression record. Application and test behavior are unchanged. Browser Trash management remains deferred.
+
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- HTTPS reverse-proxy compatibility through the configurable
+  DMS_PUBLIC_ORIGIN environment variable.
+
+### Security
+
+- Host and Origin validation against the configured public origin.
+- Rejection of invalid origin configurations and spoofed forwarding headers.
+- Preservation of existing request-token protection and default
+  loopback operation.
+
+### Compatibility
+
+- Existing document storage, registry, Python API, CLI and
+  document lifecycle operations remain unchanged.
+- No additional application dependencies.
+
+### Verification
+
+- HTTPS compatibility regression evaluation: 58 of 58
+  automated tests passed.
