@@ -1,4 +1,4 @@
-# Existing Python interface
+# Python and browser interfaces
 
 Use the [checkout environment](Installation.md). The following read example assumes an initialized library and an active UUID or urn:uuid key.
 
@@ -35,5 +35,19 @@ Each operation takes its own lock. Separate calls can observe different states. 
 | rebuild_registry(allow_incomplete=False) | verified, issues, candidate, installed and optional previous path |
 
 Pass local file paths as sources and integer sequences starting at 1. DeletedDocument subclasses Error and also covers pending deletion. Validation may raise Error, while UUID parsing, filesystem and SQLite failures can propagate other exceptions. Inspect reports and state before retrying mutations. The CLI prints JSON for successful calls and signals errors, reported issues or unrepaired differences with nonzero status.
+
+## Browser interface
+
+The web server reads `DMS_PUBLIC_ORIGIN` once at startup. Restart to change it. The HTTP listener always binds `127.0.0.1` on the backend port selected by `--port`. The following examples show the only accepted header values for each configuration.
+
+| Setting | Host | POST Origin |
+|---|---|---|
+| Unset, backend port 8765 | `127.0.0.1:8765` | `http://127.0.0.1:8765` |
+| `https://docs.example:9443` | `docs.example:9443` | `https://docs.example:9443` |
+| `https://docs.example` or `https://docs.example:443` | `docs.example` | `https://docs.example` |
+
+Supply one `https://hostname[:port]` with a lowercase ASCII DNS name. Labels use letters, digits and internal hyphens, up to 63 characters each and 253 total including dots. IP literals, decimal or hexadecimal numeric final labels, trailing dots and raw Unicode are unsupported. Use a decimal port from 1 through 65535 without leading zeros. Explicit 443 is removed. Empty settings, whitespace, controls, credentials, paths (even a trailing slash), queries, fragments, wildcards and lists fail before binding.
+
+Serve the site at the root. Forward the original Host and Origin unchanged. DMS requires exactly one matching Host and, for POST, exactly one matching Origin and a valid form token. Header values must match the canonical forms above. Configuring HTTPS replaces the local HTTP origin. Links, form targets and redirects remain relative to the browser origin.
 
 HTTP serves browser pages and form submissions under /, /register, /verify and /documents/<UUID> including current and revisions/<sequence>/download. No supported REST contract, authentication exchange, event feed or My-AI adapter exists.

@@ -1,10 +1,12 @@
 """HTTP-specific cases, kept separate from offline DV discovery."""
 import http.client
+import os
 import re
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlencode
 from unittest.mock import patch
@@ -136,7 +138,6 @@ class Browser(unittest.TestCase):
         self.meta = dict(name='Context',purpose='Research',associations='Project: Alpha')
 
     def request(self,path,status=200,body=None,method=None,**headers):
-        from contextlib import closing
         with closing(http.client.HTTPConnection("127.0.0.1",self.port,timeout=60)) as conn:
             conn.request(method or ('POST' if body is not None else 'GET'),path,body,headers)
             resp = conn.getresponse()
@@ -275,6 +276,112 @@ class Browser(unittest.TestCase):
         self.assertIn(b'Ambiguous',self.post(p+'/revise',400,('third.txt',b'third')))
         self.assertTrue(extra.is_dir())
         self.assertFalse(list(extra.iterdir()))
+
+
+class PublicOrigin(unittest.TestCase):
+    host = 'my-ai-eval.test:8675'
+    origin = 'https://' + host
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir='data')
+        self.addCleanup(temp.cleanup)
+        self.lib = DocumentLibrary(Path(temp.name).resolve()/'lib')
+        self.lib.init()
+        self.key = self.lib.register(files[0], 'Context', 'Projects', 'Research')['document_id']
+        self.path = '/documents/' + self.key
+
+    def start(self, setting):
+        with patch.dict(os.environ, DMS_PUBLIC_ORIGIN=setting):
+            self.http = server(self.lib.root, 0)
+        self.addCleanup(self.http.server_close)
+        self.assertEqual(self.http.socket.getsockname()[0], '127.0.0.1')
+        thread = threading.Thread(target=self.http.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.http.shutdown)
+
+    def send(self, path, headers, status=200, body=None):
+        with closing(http.client.HTTPConnection('127.0.0.1', self.http.server_port, timeout=10)) as conn:
+            conn.putrequest('GET' if body is None else 'POST', path, skip_host=True)
+            for name, value in headers:
+                conn.putheader(name, value)
+            if body is not None:
+                conn.putheader('Content-Type', 'application/x-www-form-urlencoded')
+                conn.putheader('Content-Length', len(body))
+            conn.endheaders(body)
+            response = conn.getresponse()
+            data = response.read()
+            self.assertEqual(response.status, status, data[:500])
+            if status == 303:
+                self.assertTrue(response.getheader('Location').startswith(self.path + '?'))
+            return data
+
+    def edit(self, hosts, origins, status=403, token=True, extra=()):
+        headers = [('Host', h) for h in hosts] + [('Origin', o) for o in origins]
+        fields = dict(name='Updated', purpose='Research', associations='')
+        if token:
+            fields['token'] = self.http.token if token is True else token
+        def snapshot():
+            return (self.lib.document_history(self.key),
+                    {p: p.read_bytes() for p in self.lib.home.rglob('*') if p.is_file()})
+        before = snapshot()
+        self.send(self.path + '/edit', headers + list(extra), status, urlencode(fields).encode())
+        if status == 403:
+            self.assertEqual(snapshot(), before)
+        else:
+            self.assertEqual(self.lib.document_history(self.key)[0]['document_name'], 'Updated')
+
+    def test_V2_V4_V10_routes_and_edit(self):
+        self.start(self.origin)
+        for path, content in [('/', self.path.encode()), (self.path, b'Context'),
+                              ('/dms.css', b'body'), ('/register.js', b'file.files')]:
+            self.assertIn(content, self.send(path, [('Host', self.host)]))
+        self.edit([self.host], [self.origin], 303)
+
+    def test_V3_host(self):
+        self.start(self.origin)
+        for hosts in ([], [self.host]*2, ['other.test:8675'], ['my-ai-eval.test:80'],
+                      [self.host + '/'], [self.host + ',other'], [f'127.0.0.1:{self.http.server_port}']):
+            with self.subTest(hosts=hosts):
+                self.send('/', [('Host', h) for h in hosts], 403)
+
+    def test_V5_origin(self):
+        self.start(self.origin)
+        for origins in ([], [self.origin]*2, ['null'], ['http://' + self.host],
+                        ['https://other.test:8675'], ['https://my-ai-eval.test'], [self.origin + '/']):
+            with self.subTest(origins=origins):
+                self.edit([self.host], origins)
+
+    def test_V6_token(self):
+        self.start(self.origin)
+        for token in (None, 'incorrect'):
+            self.edit([self.host], [self.origin], token=token)
+
+    def test_V7_forwarding(self):
+        self.start(self.origin)
+        spoof = [('Forwarded', f'host="{self.host}";proto=https'),
+                 ('X-Forwarded-Host', self.host), ('X-Forwarded-Proto', 'https')]
+        self.edit(['other.test'], [self.origin], extra=spoof)
+        self.edit([self.host], ['http://' + self.host], extra=spoof)
+
+    def test_V8_invalid_before_bind(self):
+        for value in ('', 'example.test', 'http://example.test', 'https://', 'https://*.test',
+                      'https://user:pass@example.test', self.origin + ',https://other.test',
+                      'https://a..test', 'https://-bad.test', 'https://127.1', 'https://a\ntest',
+                      *('https://example.test' + suffix for suffix in
+                        ('/', '/path', '?', '#', ' ', '\t', ':', ':0', ':0443', ':65536', ':abc'))):
+            with self.subTest(value=value), patch.dict(os.environ, DMS_PUBLIC_ORIGIN=value), \
+                    patch('dms.web.ThreadingHTTPServer') as listener:
+                with self.assertRaisesRegex(ValueError, 'DMS_PUBLIC_ORIGIN'):
+                    server(self.lib.root, 0)
+                listener.assert_not_called()
+
+    def test_V9_portability(self):
+        for suffix, host in [(':9443', 'docs.example:9443'), ('', 'docs.example'), (':443', 'docs.example')]:
+            with self.subTest(suffix=suffix):
+                self.start('https://docs.example' + suffix)
+                self.send('/', [('Host', host)])
+                self.edit([host], ['https://' + host], 303)
 
 
 if __name__ == '__main__':

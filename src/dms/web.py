@@ -2,6 +2,7 @@
 import argparse
 import hmac
 import json
+import os
 from .library import DeletedDocument
 import re
 import secrets
@@ -138,14 +139,13 @@ class Handler(BaseHTTPRequestHandler):
                               'Cannot open document')
         self.lib = self.server.library
         self.token = self.server.token
-        host = f'127.0.0.1:{self.server.server_port}'
-        if self.headers.get_all('Host') != [host]:
-            return self.problem(403, 'Use the configured loopback address and port.')
+        if self.headers.get_all('Host') != [self.server.expected_host]:
+            return self.problem(403, 'Use the configured hostname and port.')
         try:
             url = urlsplit(self.path)
             check(not url.scheme and not url.netloc, 'Invalid target')
             if self.command == 'POST':
-                if self.headers.get_all('Origin') != ['http://'+host]:
+                if self.headers.get_all('Origin') != [self.server.origin]:
                     return self.problem(403, 'Invalid request origin')
                 check(not url.query, 'Unexpected query')
                 return self.submit(url.path)
@@ -312,8 +312,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(b'',status=303,Location=f'/documents/{key}?notice={quote(result)}&signature={self.signature(key,result)}')
 
 
+def public_origin():
+    value = os.environ.get('DMS_PUBLIC_ORIGIN')
+    if value is None:
+        return None
+    # Match the raw setting so URL parsing cannot discard controls or delimiters.
+    match = re.fullmatch(r'https://([a-z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?', value)
+    if match:
+        hostname, port = match.groups()
+        labels = hostname.split('.')
+        label = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+        if (all(re.fullmatch(label, part) for part in labels)
+                and not re.fullmatch(r'[0-9]+|0x[0-9a-f]*', labels[-1])
+                and (port is None or int(port) <= 65535)):
+            return 'https://' + hostname if port == '443' else value
+    raise ValueError('Invalid DMS_PUBLIC_ORIGIN. Expected https://hostname[:port] '
+                     'with a lowercase DNS name and optional port 1-65535.')
+
+
 def server(root, port):
+    origin = public_origin()
     http = ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    http.origin = origin or f'http://127.0.0.1:{http.server_port}'
+    http.expected_host = http.origin.split('://', 1)[1]
     http.library = DocumentLibrary(root)
     http.token = secrets.token_urlsafe()
     return http
@@ -325,7 +346,7 @@ if __name__ == '__main__':
     parser.add_argument('--port',type=int,default=8765)
     args = parser.parse_args()
     with server(args.root,args.port) as http:
-        print(f'http://127.0.0.1:{http.server_port}/',flush=True)
+        print(http.origin + '/',flush=True)
         try:
             http.serve_forever()
         except KeyboardInterrupt:

@@ -1,5 +1,9 @@
 # Change history
 
+## Unreleased
+
+The loopback Host check rejected requests forwarded with the authorized HTTPS site's hostname. The web interface now accepts one optional `DMS_PUBLIC_ORIGIN` for a separately authenticated reverse proxy. Invalid settings prevent startup. Leaving it unset preserves direct local HTTP access. The listener, form protections, storage, CLI, Python API and dependencies are unchanged.
+
 ## v0.1.0 — 2026-12-18
 
 The December 17, 2026 evaluation records describe three stages.

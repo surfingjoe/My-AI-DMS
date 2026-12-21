@@ -17,6 +17,6 @@ mkdir -m 700 "$root" && .venv/bin/python -m dms --root "$root" init
 .venv/bin/python -m dms --root "$root" reconcile
 ```
 
-Choose an unused root. Stop on errors. Expect zero verified documents, empty issues and no differences. To reopen, set root and PYTHONPATH from the checkout again and skip creation and init. Keep src/dms/static with the Python files. Start the optional foreground UI with `.venv/bin/python -m dms.web --root "$root" --port 8765`. Use the exact numeric loopback URL printed. No service provisioning is included.
+Choose an unused root. Stop on errors. Expect zero verified documents, empty issues and no differences. To reopen, set root and PYTHONPATH from the checkout again and skip creation and init. Keep src/dms/static with the Python files. Start the optional foreground UI with `.venv/bin/python -m dms.web --root "$root" --port 8765`. With DMS_PUBLIC_ORIGIN unset, use the exact numeric loopback URL printed. For an authorized reverse proxy, follow the [browser interface contract](Integration-Interface.md#browser-interface). No service provisioning is included.
 
 Stop all writers and the server before taking a permission-preserving independent copy of the entire root including hidden state and Trash. Test recovery in a separate private directory with verify, reconcile, history and sample exports before relying on a copy. SQLite alone cannot recover originals or deleted identities. See [security](Security.md) before use and [verification](Verification-Summary.md) for test prerequisites.

@@ -1,4 +1,10 @@
-# Verification summary · 2026-12-18 UTC
+# Verification summary
+
+## HTTPS-01 working tree · 2026-12-21 UTC
+
+On CPython 3.14.4 and SQLite 3.46.1, `sh tests/run.sh` passed 40 methods in 13.781 seconds and `sh tests/run_http.sh` passed 18 in 5.837 seconds. All 58 passed with zero failures, errors or skips. The HTTP total includes 11 prior methods and seven new methods. Leave DMS_PUBLIC_ORIGIN unset when running the baseline. See the [change record](My-AI_DMS_HTTPS_Compatibility_Change.md#7-implementation-and-verification-record) for coverage, the sandbox retry and pending deployment checks.
+
+## Baseline · 2026-12-18 UTC
 
 Ubuntu 26.04.1 LTS, Linux 7.0.0-48-generic x86_64, CPython 3.14.4, SQLite 3.46.1. The evaluation virtual environment listed only pip 25.1.1. No third-party runtime packages. Times are unittest elapsed seconds.
 

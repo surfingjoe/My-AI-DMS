@@ -22,6 +22,16 @@ demo=$(mktemp -d)
 
 Open http://127.0.0.1:8765/ and select Project Context under Notebooks/My-AI to inspect three revisions. Stop with Ctrl+C. Keep the printed references and the value of `$demo` to revisit this temporary library during the session. Never seed an existing library.
 
+## Optional HTTPS reverse proxy
+
+Leave `DMS_PUBLIC_ORIGIN` unset for the direct HTTP example above. For a private, authenticated HTTPS site, start the web interface with one authorized browser origin. For example, using the temporary library above after stopping the local server, run
+
+```sh
+DMS_PUBLIC_ORIGIN=https://my-ai-eval.test:8675 .venv/bin/python -m dms.web --root "$demo/library" --port 8766
+```
+
+The printed URL is the browser address. DMS still listens on HTTP at `127.0.0.1:8766`. A separately managed proxy must provide TLS, authentication and network access controls and preserve Host and Origin. See the [proxy contract](docs/Integration-Interface.md#browser-interface) and [security boundary](docs/Security.md) before use. [HTTPS-01](docs/My-AI_DMS_HTTPS_Compatibility_Change.md) awaits review and deployment testing.
+
 ## Documentation
 
 * [Installation and backup](docs/Installation.md) and [operations and recovery](docs/User-Guide.md)
