@@ -7,7 +7,8 @@ p = argparse.ArgumentParser()
 p.add_argument('--root', required=True)
 subs = p.add_subparsers(dest='command', required=True)
 for name, args in {
-    'init':'', 'register':'source name location purpose --associations --note',
+    'init':'', 'register':'source name location purpose --associations --note --category-id',
+    'categories':'', 'classify':'key category_id', 'unclassify':'key',
     'list':'--location --association --purpose', 'show':'key', 'reference':'key',
     'history':'key', 'revise':'key source --note', 'retrieve':'key output --sequence',
     'rename':'key name', 'update':'key purpose', 'associate':'key associations',
@@ -27,7 +28,10 @@ for name, args in {
 args = vars(p.parse_args())
 lib = DocumentLibrary(args.pop('root'))
 command = args.pop('command')
-method = {'delete':'delete_document','restore':'restore_document','list':'list_documents', 'show':'get_document', 'reference':'get_reference',
+if command == 'unclassify':
+    args['category_id'] = None
+method = {'categories':'list_categories', 'classify':'update_metadata', 'unclassify':'update_metadata',
+          'delete':'delete_document','restore':'restore_document','list':'list_documents', 'show':'get_document', 'reference':'get_reference',
           'history':'list_revisions', 'revise':'submit_revision', 'rename':'update_metadata',
           'update':'update_metadata', 'associate':'update_metadata', 'rebuild':'rebuild_registry'}
 try:

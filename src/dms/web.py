@@ -18,6 +18,7 @@ from . import DocumentLibrary, Error
 from . import web_views as v
 from .storage import component
 from .library import DestinationConflict
+from .categories import CategoryError
 
 
 class FormError(Error):
@@ -134,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
         self.operation = {'/':'Cannot load the registry', '/register':'Cannot register document',
                           '/verify':'Cannot verify the library', 'edit':'Cannot update registration',
                           'revise':'Cannot submit revision', 'relocate':'Cannot relocate document',
-                          'delete':'Cannot delete document', 'download':'Cannot download revision'}.get(
+                          '/categories':'Cannot manage categories', 'delete':'Cannot delete document', 'download':'Cannot download revision'}.get(
                               path if path.count('/') <= 1 else path.rsplit('/',1)[-1],
                               'Cannot open document')
         self.lib = self.server.library
@@ -162,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 message = f'A folder named “{exc.name}” already exists in “{exc.location}”. Choose another name or location.'
             self.problem(400, message)
-        except FormError as exc:
+        except (FormError, CategoryError) as exc:
             self.problem(400, str(exc))
         except Error as exc:
             self.problem(400, explanation(exc))
@@ -182,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = handle_request
 
     def show(self, path, query):
+        if path == '/categories':
+            return self.send_body(v.manage_categories(self.lib.list_categories(), self.token))
         if path == '/register.js':
             return self.send_body(CSS.with_name('register.js').read_bytes(), 'text/javascript')
         if path == '/dms.css':
@@ -190,9 +193,9 @@ class Handler(BaseHTTPRequestHandler):
             notice = query.get('notice','')
             if not secrets.compare_digest(self.signature('registry',notice).encode(),query.get('signature','').encode()):
                 notice = ''
-            return self.send_body(v.inventory(self.lib.list_documents(), query, notice))
+            return self.send_body(v.inventory(self.lib.list_documents(), query, notice, self.lib.list_categories()))
         if path == '/register':
-            content = '<script defer src="/register.js"></script>'+v.upload+v.metadata({})+v.destination(self.lib.list_locations())+v.note
+            content = '<script defer src="/register.js"></script>'+v.upload+v.metadata({}, self.lib.list_categories())+v.destination(self.lib.list_locations())+v.note
             return self.send_body(v.page('Register document', v.form(path,self.token,content,'Register document',True)))
         if path == '/verify':
             return self.send_body(v.page('Knowledge Library integrity', v.form(
@@ -209,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
             signature = query.get('signature','')
             if not secrets.compare_digest(self.signature(key, notice).encode(),signature.encode()):
                 notice = ''
-            return self.send_body(v.detail(d,history,notice))
+            return self.send_body(v.detail(d,history,notice,self.lib.list_categories()))
         if action in ('revise','edit','relocate'):
             summary = (f"<p><a href='/documents/{key}'>{v.e(d['document_name'])}</a> · "
                        f"{v.e(d['organizational_location'])} · Current revision {d['current_revision']}<br>"
@@ -217,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == 'revise':
                 title, controls = 'Submit revision', v.upload+v.note
             elif action == 'edit':
-                title, controls = 'Edit registration', v.metadata(d)
+                title, controls = 'Edit registration', v.metadata(d, self.lib.list_categories())
             else:
                 title, controls = 'Relocate document', v.destination(self.lib.list_locations())
             return self.send_body(v.page(title,summary+v.form(path,self.token,controls,title,action=='revise')))
@@ -254,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
     def submit(self, path):
         match = DOC.fullmatch(path)
         key, action = match.groups() if match else (None, path)
-        if path not in ('/register','/verify') and not (match and action in ('revise','edit','relocate','delete')):
+        if path not in ('/register','/verify','/categories') and not (match and action in ('revise','edit','relocate','delete')):
             return self.problem(404,'Unknown operation')
         upload = path == '/register' or action == 'revise'
         lengths = self.headers.get_all('Content-Length',[])
@@ -277,6 +280,19 @@ class Handler(BaseHTTPRequestHandler):
                 f = params(body.decode())
             if not secrets.compare_digest(f.pop('token','').encode(),self.token.encode()):
                 return self.problem(403,'Invalid form token. Reload the form.')
+            if path == '/categories':
+                operation = f['operation']
+                if operation == 'create':
+                    self.lib.create_category(f['name'])
+                elif operation == 'rename':
+                    self.lib.rename_category(f['category_id'], f['name'])
+                elif operation in ('activate', 'deactivate'):
+                    self.lib.set_category_active(f['category_id'], operation == 'activate')
+                elif operation == 'remove':
+                    self.lib.remove_category(f['category_id'], confirm=f.get('confirm') == 'remove')
+                else:
+                    raise FormError('Unknown category operation.')
+                return self.send_body(b'', status=303, Location='/categories')
             if action == 'delete':
                 d = self.lib.get_document(key)
                 check(f.get('confirm') == 'delete' and secrets.compare_digest(
@@ -296,6 +312,8 @@ class Handler(BaseHTTPRequestHandler):
                 check(f.get('name','').strip() and f.get('purpose','').strip(), 'Name and purpose are required')
                 meta = dict(name=f['name'],purpose=f['purpose'],
                             associations=[s.strip() for s in f['associations'].splitlines() if s.strip()])
+                if 'category_id' in f:
+                    meta['category_id'] = f['category_id'] or None
             if path == '/register':
                 d = self.lib.register(source,location=self.location(f),note=f.get('note') or None,**meta)
                 key = d['document_id']

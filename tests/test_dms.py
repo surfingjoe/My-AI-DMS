@@ -745,3 +745,144 @@ class Tests(unittest.TestCase):
         with self.assertRaises(library.InventoryIncomplete):
             self.l.lifecycle_state(self.k)
         self.assertEqual(tree(self.l.trash), before)
+
+    def test_CAT_V01_legacy(self):
+        self.history()
+        before = tree(self.l.home), self.l.document_history(self.k)
+        # Recreate exactly the v1 index and absent catalog in this temporary root.
+        self.l.db.unlink()
+        with registry.connect(self.l.db, True) as db:
+            registry.put(db, *before[1])
+        shutil.rmtree(self.l.categories)
+        self.assertEqual(self.l.list_documents(), [before[1][0]])
+        choices = self.l.list_categories()
+        self.assertEqual({item['name'] for item in choices.values()}, {'Personal', 'Institutional'})
+        self.assertFalse(self.l.categories.exists())
+        self.assertEqual(tree(self.l.home), before[0])
+        self.assertEqual(self.l.document_history(self.k), before[1])
+        category = next(iter(choices))
+        with self.assertRaises(Error):
+            self.l.register(files[1], 'Context', loc, 'Conflict', category_id=category)
+        self.assertEqual(self.l.document_history(self.k), before[1])
+        self.assertFalse(self.l.categories.exists())
+        self.l.update_metadata(self.k, category_id=category)
+        self.assertEqual(self.l.document_history(self.k)[1], before[1][1])
+        with registry.connect(self.l.db) as db:
+            self.assertEqual(registry.catalog(db), choices)
+
+    def test_CAT_V02_cli(self):
+        def cli(*args):
+            return json.loads(self.delete_cli(*args))
+        category = next(iter(cli('categories')))
+        doc = cli('register', files[3], 'Other', loc, 'Test', '--category-id', category)
+        self.assertEqual(doc['category_id'], category)
+        self.assertEqual(cli('classify', self.k, category)['category_id'], category)
+        self.assertNotIn('category_id', cli('unclassify', self.k))
+        self.delete_cli('classify', self.k, 'unknown', ok=False)
+        self.assertEqual(self.l.get_document(self.k), self.d)
+
+    def test_CAT_V03_assignment(self):
+        self.history()
+        original, history = self.l.document_history(self.k)
+        files_before = tree(self.path)
+        for category in self.l.list_categories():
+            updated = self.l.update_metadata(self.k, category_id=category)
+            self.assertEqual(updated, dict(original, category_id=category))
+            self.assertEqual(self.l.document_history(self.k)[1], history)
+            self.assertEqual(self.l.strict_inventory()[0][0], updated)
+            self.assertEqual(json.loads((self.path/'document.json').read_text()), updated)
+        self.l.update_metadata(self.k, category_id=None)
+        self.assertEqual(self.l.document_history(self.k), (original, history))
+        self.assertEqual(tree(self.path), files_before)
+
+    def test_CAT_V04_V05_CORE_V01_lifecycle(self):
+        category = self.l.create_category('  Company   Archives ')
+        self.assertEqual(self.l.list_categories()[category]['name'], 'Company Archives')
+        self.l.update_metadata(self.k, category_id=category)
+        self.l.update_metadata(self.k, name='Updated', purpose='Example', associations=['Updated'])
+        self.l.relocate(self.k, 'New')
+        self.l.submit_revision(self.k, files[1], note='Second')
+        before = self.l.document_history(self.k)
+        self.assertEqual(before[0]['category_id'], category)
+        self.l.delete_document(self.k, confirm=True)
+        self.l.rename_category(category, 'Archives')
+        self.l.set_category_active(category, False)
+        self.l.create_category('Unused')
+        definitions = self.l.list_categories()
+        self.l.db.unlink()
+        self.assertTrue(self.l.rebuild_registry()['installed'])
+        with registry.connect(self.l.db) as db:
+            self.assertEqual(registry.catalog(db), definitions)
+        self.l.restore_document(self.k, confirm=True)
+        self.assertEqual(self.l.document_history(self.k), before)
+        self.assertTrue(self.l.rebuild_registry()['installed'])
+        self.assertEqual(self.l.document_history(self.k), before)
+        self.assertEqual(self.l.list_categories()[category], dict(name='Archives', active=False))
+        self.l.update_metadata(self.k, purpose='Keep', category_id=category)
+        with self.assertRaises(Error):
+            self.l.register(files[3], 'Other', loc, 'Test', category_id=category)
+
+    def test_CORE_V02_names_and_removal(self):
+        key = self.l.create_category('Café')
+        for name in ('', '  ', 'cafe\u0301', 'ＣＡＦÉ', 'PERSONAL ', 'Unclassified',
+                     'a\nb', 'hidden\u200b', 'x'*101):
+            with self.subTest(name=name), self.assertRaises(Error):
+                self.l.create_category(name)
+        with self.assertRaises(Error):
+            self.l.rename_category(key, 'Personal')
+        with self.assertRaises(Error):
+            self.l.remove_category(key)
+        self.l.set_category_active(key, False)
+        with self.assertRaises(Error):
+            self.l.update_metadata(self.k, category_id=key)
+        self.l.set_category_active(key, True)
+        self.l.update_metadata(self.k, category_id=key)
+        with self.assertRaisesRegex(Error, 'in use'):
+            self.l.remove_category(key, confirm=True)
+        self.interrupt_delete(before_move=True)
+        with self.assertRaisesRegex(Error, 'in use'):
+            self.l.remove_category(key, confirm=True)
+        self.l.restore_document(self.k, confirm=True)
+        self.l.delete_document(self.k, confirm=True)
+        with self.assertRaisesRegex(Error, 'in use'):
+            self.l.remove_category(key, confirm=True)
+        self.l.restore_document(self.k, confirm=True)
+        self.l.update_metadata(self.k, category_id=None)
+        self.l.remove_category(key, confirm=True)
+        self.assertNotIn(key, self.l.list_categories())
+
+    def test_CORE_V01_catalog_integrity(self):
+        category = self.l.create_category('Private')
+        self.l.update_metadata(self.k, category_id=category)
+        self.sql("UPDATE categories SET name='Incorrect'")
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+        self.assertTrue(self.l.rebuild_registry()['installed'])
+        self.assertEqual(self.l.get_document(self.k)['category_id'], category)
+        catalog = self.l.categories/'catalog.json'
+        data = json.loads(catalog.read_text())
+        del data['categories'][category]
+        catalog.write_text(json.dumps(data))
+        self.assertTrue(self.l.verify()['issues'])
+        self.assertFalse(self.l.rebuild_registry()['installed'])
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+
+    def test_CORE_V01_catalog_interruption(self):
+        category = self.l.create_category('Original')
+        self.l.update_metadata(self.k, category_id=category)
+        before = tree(self.l.home)
+        save = library.categories.save
+
+        def interrupted(*args):
+            save(*args)
+            raise OSError('interrupted after catalog publication')
+
+        with patch.object(library.categories, 'save', interrupted), self.assertRaises(OSError):
+            self.l.rename_category(category, 'Published')
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+        self.assertTrue(self.l.rebuild_registry()['installed'])
+        self.assertEqual(self.l.list_categories()[category]['name'], 'Published')
+        self.assertEqual(tree(self.l.home), before)
+        self.assertEqual(self.l.get_document(self.k)['category_id'], category)

@@ -130,3 +130,45 @@ project public fields only, exclude internal storage paths, and classify and
 retrieve within one lock to avoid races between separate calls. HTTP API-V08,
 token enforcement, category persistence, Trash UI, deployment and user acceptance
 remain unverified. No operational library or deployment was used.
+
+## WP-02 development review — categories
+
+The accepted shared core checkpoint is 6dc431161e8c289c8e2a053cb8a3e58be14b3507.
+The WP-02 working tree adds the authoritative catalog, optional assignment,
+SQLite v2 index, management forms, registry filter and CLI/Python operations.
+See [storage](Architecture.md#wp-02-category-storage), [compatibility and recovery](User-Guide.md#compatibility-and-recovery)
+and [interfaces](Integration-Interface.md).
+
+Tests used temporary fixture roots under data/ with Python 3.14.4 and SQLite
+3.46.1. HTTP and automated form tests used a loopback listener on a temporary
+port. All counts below describe the development checkout.
+
+| Plan checks | Expected and observed | Result |
+|---|---|---|
+| CAT-V01 | A fixture created by the exact v0.2.0 release opened without registration changes. Creating a category upgraded SQL while active and Trash file hashes remained unchanged. Two-revision history and retained registration survived rebuild and restore. | Pass |
+| CAT-V02 | Browser, CLI and Python assigned, changed and cleared category. Unknown and inactive assignments were rejected. | Pass |
+| CAT-V03 | Category changes preserved UUID, history, original bytes and checksums. Clearing restored the original metadata. | Pass |
+| CAT-V04, CORE-V01 | Missing and stale indexes rebuilt from the catalog, including unused, renamed and deactivated definitions. A simulated interruption after JSON publication blocked strict reads until rebuild. A dangling reference failed inspection. | Pass |
+| CAT-V05 | Document rename, metadata edit, relocation, revision, deletion, category rename, deactivation and restoration retained the same category UUID. | Pass |
+| CORE-V02 | Invalid, reserved and normalized duplicate names were denied. Active, pending and retained references blocked removal. Confirmed unused removal succeeded. | Pass |
+| UI-V07 | Management forms, registration, editing, filtering, escaping, reactivation and rejection of invalid Origin or form token passed. | Pass |
+| UI-V08 | Browser removal attempts for active and then retained references both returned 400 with an in-use explanation. | Pass |
+
+The full suites passed 54/54 core and CLI tests and 20/20 HTTP tests.
+The seven focused core cases and two category HTTP cases are included in
+those totals. Use the stages 2 and 3 reproduction commands above with the
+focused selection replaced by `-k CAT_V -k CORE_V01 -k CORE_V02`.
+The HTTP suite includes the category tests by default.
+
+Ignored local evidence under evidence/wp02/ includes core, focused, http,
+legacy.py and legacy.log, browser.py and browser.log, and manifest. The
+legacy harness exports only src from c0c31543ce6de93d361e387668d171d9258afd68.
+The separate browser harness used Mechanize 0.4.10 from temporary packages,
+with no application dependency. It submitted actual forms without visual
+rendering. The source, fixture and harness manifest SHA-256 is
+d635ce72d9d3dd4b5ad1bf00afe974772021a520b70bb47d4563f225658df55a.
+
+The registry filtering portion of CAT-03 is complete. The API representation
+remains deferred to WP-01 implementation. Interactive acceptance, visual layout,
+representative-scale performance, controlled backup and upgrade validation,
+and deployed access remain open. No operational library was used.

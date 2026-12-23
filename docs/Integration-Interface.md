@@ -18,7 +18,7 @@ Each operation takes its own lock. Separate calls can observe different states. 
 | DocumentLibrary method | Result |
 |---|---|
 | init() | Initializes empty library, returns None |
-| register(source, name, location, purpose, associations=(), note=None) | Registration dictionary |
+| register(source, name, location, purpose, associations=(), note=None, *, category_id=None) | Registration dictionary |
 | submit_revision(key, source, note=None) | Updated registration |
 | list_documents(location=None, association=None, purpose=None) | Filtered list of registrations |
 | list_locations() | Organizational locations |
@@ -26,7 +26,11 @@ Each operation takes its own lock. Separate calls can observe different states. 
 | document_history(key) | Pair of registration and revision list |
 | get_reference(key) | Dictionary with label and reference |
 | retrieve(key, sequence=None, output=None) | Current or numbered bytes, or resolved export path string when output supplied |
-| update_metadata(key, *, name=None, purpose=None, location=None, associations=None) | Updated registration, None leaves a field unchanged |
+| update_metadata(key, *, name=None, purpose=None, location=None, associations=None, category_id=…) | Omit category_id to preserve the assignment. Pass an active category UUID to assign or None to clear. Other fields retain their previous None semantics. |
+| list_categories() | Mapping of category UUID to name and active flag |
+| create_category(name), rename_category(key, name) | Stable category UUID |
+| set_category_active(key, active) | Set a Boolean flag and return the UUID |
+| remove_category(key, confirm=True) | Remove only an unreferenced definition and return its UUID |
 | relocate(key, location) | Updated registration |
 | delete_document(key, *, confirm=False, expected=None) | Requires True, optionally compares prior registration snapshot, returns deletion record |
 | restore_document(key, *, confirm=False, location=None) | Requires True, returns restored registration |
@@ -50,4 +54,4 @@ Supply one `https://hostname[:port]` with a lowercase ASCII DNS name. Labels use
 
 Serve the site at the root. Forward the original Host and Origin unchanged. DMS requires exactly one matching Host and, for POST, exactly one matching Origin and a valid form token. Header values must match the canonical forms above. Configuring HTTPS replaces the local HTTP origin. Links, form targets and redirects remain relative to the browser origin.
 
-HTTP serves browser pages and form submissions under /, /register, /verify and /documents/<UUID> including current and revisions/<sequence>/download. No supported REST contract, authentication exchange, event feed or My-AI adapter exists.
+HTTP serves browser pages and form submissions under /, /register, /categories, /verify and /documents/<UUID> including current and revisions/<sequence>/download. No supported REST contract, authentication exchange, event feed or My-AI adapter exists.

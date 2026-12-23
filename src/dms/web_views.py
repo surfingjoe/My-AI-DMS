@@ -8,7 +8,7 @@ def page(title, body):
 <title>{e(title)} · My-AI</title><link rel="stylesheet" href="/dms.css">
 <header><nav><strong>My-AI <small>Evaluation</small></strong>
 <a href="/">Home</a><a href="/register">Register document</a>
-<a href="/verify">Integrity</a></nav></header>
+<a href="/categories">Manage Categories</a><a href="/verify">Integrity</a></nav></header>
 <main><h1>{e(title)}</h1>{body}</main></html>"""
 
 
@@ -18,7 +18,8 @@ def select(name, label, options, value='', placeholder='All'):
     return f'<label>{label}<select name="{name}"><option value="">{placeholder}</option>{items}</select></label>'
 
 
-def inventory(docs, query, notice=""):
+def inventory(docs, query, notice, catalog):
+    category = query.get('category_id', '')
     search = query.get('q', '')
     loc = query.get('location', '')
     assoc = query.get('association', '')
@@ -27,18 +28,20 @@ def inventory(docs, query, notice=""):
     filters = f"""<form class="row"><label>Name or purpose<input type="search" name="q" value="{e(search)}"></label>
     {select('location','Location',locations,loc)}
     {select('association','Association',associations,assoc)}
+    {category_select(catalog, category, filtering=True)}
     <button>Filter</button><a href="/">Clear</a></form>"""
     rows = []
     for d in sorted(docs, key=lambda d: d['document_name'].casefold()):
-        if (loc and loc != d['organizational_location'] or
+        if (category and category != d.get('category_id', 'unclassified') or
+                loc and loc != d['organizational_location'] or
                 assoc and assoc not in d['organizational_associations'] or
                 search.casefold() not in (d['document_name']+' '+d['purpose']).casefold()):
             continue
         rows.append(f"""<tr><td><a href="/documents/{d['document_id']}">{e(d['document_name'])}</a>
-        <div>{e(d['purpose'])}</div></td><td>{e(d['organizational_location'])}</td>
+        <div>{e(d['purpose'])}</div></td><td>{e(category_label(d, catalog))}</td><td>{e(d['organizational_location'])}</td>
         <td>{d['current_revision']}</td><td>{e(d['registered_at'][:10])}</td></tr>""")
     return page('Document registry', f'<p role="status">{e(notice)}</p>'+filters+f"""<p>{len(rows)} of {len(docs)} documents</p>
-    <section><table><tr><th>Document &amp; purpose</th><th>Location</th><th>Current revision</th>
+    <section><table><tr><th>Document &amp; purpose</th><th>Category</th><th>Location</th><th>Current revision</th>
     <th>Registered</th></tr>{''.join(rows)}</table></section>
     <p><a class="button" href="/register">Register document</a></p>""")
 
@@ -49,10 +52,11 @@ def form(path, token, fields, action, upload=False):
     <input type="hidden" name="token" value="{token}">{fields}<button>{action}</button></form>"""
 
 
-def metadata(d):
+def metadata(d, catalog):
     associations = '\n'.join(d.get('organizational_associations', []))
     return f"""<label>Document name<input required name="name" value="{e(d.get('document_name',''))}"></label>
     <label>Purpose<textarea required name="purpose">{e(d.get('purpose',''))}</textarea></label>
+    {category_select(catalog, d.get('category_id', ''))}
     <label>Associations · optional, one per line<textarea name="associations">{e(associations)}</textarea></label>"""
 
 
@@ -65,7 +69,7 @@ upload = '<label>Original file<input required type="file" name="file"></label>'
 note = '<label>Revision note · optional<textarea name="note"></textarea></label>'
 
 
-def detail(d, history, notice):
+def detail(d, history, notice, catalog):
     path = '/documents/'+d['document_id']
     n = d['current_revision']
     rows = ''
@@ -79,6 +83,7 @@ def detail(d, history, notice):
         <td><a href="{url}">View</a> · <a href="{url}/download">Download</a></td></tr>"""
     return page(d['document_name'], f"""<p role="status">{e(notice)}</p>
     <p>{e(d['purpose'])}</p><dl><dt>Registered name</dt><dd>{e(d['document_name'])}</dd><dt>Location</dt><dd>{e(d['organizational_location'])}</dd>
+    <dt>Category</dt><dd>{e(category_label(d, catalog))}</dd>
     <dt>Associations</dt><dd>{e(' · '.join(d['organizational_associations'])) or 'None'}</dd>
     <dt>Registered</dt><dd>{e(d['registered_at'])}</dd>
     <dt>Permanent link</dt><dd><a href="{path}">urn:uuid:{d['document_id']}</a></dd></dl>
@@ -104,3 +109,44 @@ def deletion(d, token, proof):
     <input type="hidden" name="proof" value="{proof}">
     <a href="{path}">Cancel</a>
     <button class="danger" name="confirm" value="delete">Delete</button></form>""")
+
+
+def category_label(doc, catalog):
+    if 'category_id' not in doc:
+        return 'Unclassified'
+    item = catalog[doc['category_id']]
+    return item['name'] + ('' if item['active'] else ' (inactive)')
+
+
+def category_select(catalog, selected='', *, filtering=False):
+    options = ['<option value="">All categories</option>'] if filtering else []
+    empty = 'unclassified' if filtering else ''
+    options.append(f'<option value="{empty}" {"selected" if selected == empty else ""}>Unclassified</option>')
+    for key, item in sorted(catalog.items(), key=lambda pair: pair[1]['name'].casefold()):
+        if filtering or item['active'] or key == selected:
+            label = category_label({'category_id': key}, catalog)
+            options.append(f'<option value="{key}" {"selected" if key == selected else ""}>{e(label)}</option>')
+    return '<label>Category<select name="category_id">'+''.join(options)+'</select></label>'
+
+
+def manage_categories(catalog, token):
+    def controls(fields, action, label, key=''):
+        hidden = f'<input type="hidden" name="operation" value="{action}">'
+        if key:
+            hidden += f'<input type="hidden" name="category_id" value="{key}">'
+        return form('/categories', token, hidden+fields, label)
+
+    body = ['<p>Renaming updates the label on all linked documents. Deactivating keeps existing assignments.</p>',
+            controls('<label>New category<input name="name" required maxlength="100"></label>', 'create', 'Create category')]
+    for key, item in sorted(catalog.items(), key=lambda pair: pair[1]['name'].casefold()):
+        name = e(item['name'])
+        state = 'Active' if item['active'] else 'Inactive'
+        action = 'deactivate' if item['active'] else 'activate'
+        body.append(f'<section class="category"><h2>{name} · {state}</h2>')
+        body.append(controls(f'<label>Category name<input name="name" value="{name}" required maxlength="100"></label>',
+                             'rename', 'Rename', key))
+        body.append(controls('', action, action.capitalize(), key))
+        body.append(controls('<label><input type="checkbox" name="confirm" value="remove" required> '
+                             'Confirm removal of this unused category</label>', 'remove', 'Remove', key))
+        body.append('</section>')
+    return page('Manage Categories', ''.join(body))

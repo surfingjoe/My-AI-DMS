@@ -278,6 +278,51 @@ class Browser(unittest.TestCase):
         self.assertFalse(list(extra.iterdir()))
 
 
+    def test_CAT_V02_UI_V07_manage(self):
+        self.assertIn(b'Manage Categories', self.request('/'))
+        self.assertIn(b'Create category', self.request('/categories'))
+        self.post('/categories', 403, operation='create', name='Blocked', token='bad')
+        self.request('/categories', 403, body=urlencode(dict(operation='create', token=self.token,
+                                                             name='Blocked')), Origin='https://other.test')
+        self.assertEqual(len(self.lib.list_categories()), 2)
+        self.post('/categories', operation='create', name='R&D <Team>')
+        self.assertEqual(self.headers['Location'], '/categories')
+        self.assertIn(b'R&amp;D &lt;Team&gt;', self.request('/categories'))
+        self.post('/categories', 400, operation='create', name='r&d <team>')
+        key = next(k for k,v in self.lib.list_categories().items() if v['name'] == 'R&D <Team>')
+        path = self.register(existing='Projects', category_id=key)
+        other = self.register(new='Elsewhere')
+        self.assertIn(b'Unclassified', self.request(other))
+        self.assertIn(b'1 of 2', self.request('/?category_id=unclassified'))
+        self.post('/categories', operation='rename', category_id=key, name='Engineering')
+        self.assertIn(b'Engineering', self.request(path))
+        self.post('/categories', operation='deactivate', category_id=key)
+        self.assertNotIn(key.encode(), self.request('/register'))
+        self.assertNotIn(key.encode(), self.request(other+'/edit'))
+        self.assertIn(b'Engineering (inactive)', self.request(path+'/edit'))
+        self.assertIn(b'1 of 2', self.request('/?category_id='+key+'&q=research'))
+        self.post(other+'/edit', 400, category_id=key, **self.meta)
+        self.post(path+'/edit', category_id=key, **self.meta)
+        self.post('/categories', operation='activate', category_id=key)
+        self.post(other+'/edit', category_id=key, **self.meta)
+        self.assertIn(b'2 of 2', self.request('/?category_id='+key))
+        self.post(other+'/edit', category_id='', **self.meta)
+        self.assertIn(b'<dd>Unclassified</dd>', self.request(other))
+
+    def test_UI_V08_category_removal(self):
+        key = next(iter(self.lib.list_categories()))
+        path = self.register(existing='Projects', category_id=key)
+        args = dict(operation='remove', category_id=key, confirm='remove')
+        self.assertIn(b'in use', self.post('/categories', 400, **args))
+        self.lib.delete_document(path.split('/')[-1], confirm=True)
+        self.assertIn(b'in use', self.post('/categories', 400, **args))
+        self.assertIn(key, self.lib.list_categories())
+        unused = self.lib.create_category('Temporary')
+        self.post('/categories', 400, operation='remove', category_id=unused)
+        self.post('/categories', operation='remove', category_id=unused, confirm='remove')
+        self.assertNotIn(unused, self.lib.list_categories())
+
+
 class PublicOrigin(unittest.TestCase):
     host = 'my-ai-eval.test:8675'
     origin = 'https://' + host

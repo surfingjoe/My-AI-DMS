@@ -22,3 +22,9 @@ dl{display:grid;grid-template-columns:8rem 1fr;gap:.65rem}dd{margin:0}
 pre{white-space:pre-wrap}main{padding-bottom:5rem}
 .note{font-size:inherit;margin-right:.4rem;color:#183444}
 a.danger{color:#942a26}button.danger{background:#942a26}
+.category{padding:1rem;margin-top:1rem}
+.category h2{margin:0 0 .75rem;font-size:1.15rem}
+.category form{display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;border:0;padding:.5rem 0}
+.category label{margin:0}
+.category input[type=checkbox]{display:inline;width:auto}
+.category form:last-child button{background:#942a26}

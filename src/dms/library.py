@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import registry
+from . import categories, registry
+from .categories import CategoryError
 from .storage import (Error, check, component, location, identity, publish,
                       sync, read, write, copy_source, verify)
 
@@ -21,8 +22,14 @@ def timestamp(value):
     check(datetime.fromisoformat(value).utcoffset() is not None, 'Missing timezone')
 
 
+_UNCHANGED = object()
+
+
 def validate(d):
-    check(set(d) == set('document_id document_name purpose organizational_location '
+    if 'category_id' in d:
+        check(isinstance(d['category_id'], str) and identity(d['category_id']) == d['category_id'],
+              'Invalid category identity')
+    check(set(d) - {'category_id'} == set('document_id document_name purpose organizational_location '
                         'organizational_associations registered_at current_revision accepted_revision_ids'.split()),
           'Unexpected registration fields')
     identity(d['document_id'])
@@ -75,6 +82,7 @@ class DocumentLibrary:
         self.root = Path(root).resolve()
         self.home = self.root / 'Knowledge Library'
         self.trash = self.root / 'Trash'
+        self.categories = self.root / 'Categories'
         self.state = self.root / '.dms'
         self.db = self.state / 'registry.sqlite3'
         self.stage = self.state / 'staging'
@@ -107,14 +115,83 @@ class DocumentLibrary:
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.lock(True):
             check(not self.db.exists() and not any(self.home.iterdir()), 'Existing library, use rebuild')
-            with registry.connect(self.db, True):
-                pass
+            catalog = categories.load(self.categories)
+            with registry.connect(self.db, True) as db:
+                self._save_catalog(db, catalog)
+
+    def _save_catalog(self, db, catalog):
+        registry.sync_catalog(db, catalog)
+        categories.save(self.categories, self.stage, catalog)
+
+    def _check_catalog(self, db):
+        stored = registry.catalog(db)
+        if stored is not None:
+            check(self.categories.is_dir() and stored == categories.load(self.categories),
+                  'Registry mismatch in categories, rebuild required')
+        else:
+            check(not os.path.lexists(self.categories), 'Registry mismatch in categories, rebuild required')
+
+    def list_categories(self):
+        with self.lock():
+            if not os.path.lexists(self.categories) and self.db.exists():
+                with registry.connect(self.db) as db:
+                    check(not registry.indexed(db), 'Missing category catalog')
+            return categories.load(self.categories)
+
+    def _ensure_catalog(self, db, doc):
+        if 'category_id' in doc and not registry.indexed(db):
+            self._save_catalog(db, categories.load(self.categories))
+            # Complete the legacy upgrade before publishing document changes.
+            db.commit()
+
+    def create_category(self, name):
+        return self._change_category(None, name=categories.normalize(name))
+
+    def rename_category(self, key, name):
+        return self._change_category(identity(key), name=categories.normalize(name))
+
+    def set_category_active(self, key, active):
+        check(type(active) is bool, 'Invalid category status')
+        return self._change_category(identity(key), active=active)
+
+    def remove_category(self, key, *, confirm=False):
+        if confirm is not True:
+            raise CategoryError('Confirm category removal first.')
+        return self._change_category(identity(key), remove=True)
+
+    def _change_category(self, key, *, name=None, active=None, remove=False):
+        with self.lock(True), registry.connect(self.db) as db:
+            current, deleted, pending = self._snapshot(db)
+            catalog = categories.load(self.categories)
+            if name and any(k != key and c['name'].casefold() == name.casefold()
+                            for k, c in catalog.items()):
+                raise CategoryError('That category name is already in use.')
+            if key is None:
+                key = str(uuid4())
+                check(key not in catalog, 'Category identity conflict')
+                catalog[key] = dict(name=name, active=True)
+            elif key not in catalog:
+                raise CategoryError('This category no longer exists.')
+            elif remove:
+                pairs = [*current.values(), *deleted.values(), *(pair for _, pair in pending.values())]
+                if any(d.get('category_id') == key for d, _ in pairs):
+                    raise CategoryError('Category is in use by an active, deleted or pending document.')
+                del catalog[key]
+            elif name is not None:
+                catalog[key]['name'] = name
+            else:
+                catalog[key]['active'] = active
+            self._save_catalog(db, catalog)
+            return key
 
     def folder(self, d):
         return self.home / location(d['organizational_location']) / component(d['document_name'])
 
     def inspect(self, path, d, *, retained=False):
         validate(d)
+        if 'category_id' in d:
+            check(self.categories.is_dir() and d['category_id'] in categories.load(self.categories),
+                  'Unknown category reference')
         check(retained or path == self.folder(d), f'Location mismatch {path}')
         ids = d['accepted_revision_ids']
         expected = {'document.json'} | {f'{i:04}' for i in range(1, len(ids)+1)}
@@ -236,6 +313,7 @@ class DocumentLibrary:
     def _snapshot(self, db):
         """Caller holds the library lock. Reconcile without repairing any state."""
         deleted, pending = {}, {}
+        self._check_catalog(db)
         active, issues = self.scan(deleted=deleted, pending=pending)
         check(not issues, issues)
         check(db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok', 'Registry integrity failure')
@@ -275,6 +353,7 @@ class DocumentLibrary:
         return 'active' if key in active else 'missing'
 
     def checked(self, db, partial=False):
+        self._check_catalog(db)
         valid, issues = self.scan()
         if not partial:
             check(not issues, issues)
@@ -291,6 +370,7 @@ class DocumentLibrary:
                     and (purpose is None or purpose == d['purpose'])]
 
     def _get(self, db, key):
+        self._check_catalog(db)
         key = identity(key)
         if key in self._slots():
             raise DeletedDocument(f'Document {key} was deleted or its deletion is pending. Access is blocked.')
@@ -358,16 +438,16 @@ class DocumentLibrary:
         check(parent.stat().st_dev == self.stage.stat().st_dev, 'Cross-device destination')
         return target
 
-    def register(self, source, name, location, purpose, associations=(), note=None):
+    def register(self, source, name, location, purpose, associations=(), note=None, *, category_id=None):
         d = dict(document_name=name, purpose=purpose,
                  organizational_location=location, organizational_associations=list(associations),
                  registered_at=now(), current_revision=1, accepted_revision_ids=[])
-        return self._submit(source, note, d, None)
+        return self._submit(source, note, d, None, category_id)
 
     def submit_revision(self, key, source, note=None):
         return self._submit(source, note, None, key)
 
-    def _submit(self, source, note, d, key):
+    def _submit(self, source, note, d, key, category_id=None):
         with self.lock(True), registry.connect(self.db) as db:
             new = d is not None
             active, deleted, pending = self._snapshot(db)
@@ -387,6 +467,7 @@ class DocumentLibrary:
 
             if new:
                 d['document_id'] = allocate()
+                categories.assign(d, category_id, categories.load(self.categories))
             else:
                 d, _ = self._get(db, key)
             check(isinstance(note, (str, type(None))), 'Invalid note')
@@ -408,6 +489,7 @@ class DocumentLibrary:
             write(sub/'revision.json', r)
             if new:
                 write(work/'document.json', d)
+                self._ensure_catalog(db, d)
                 publish(work, target)
             else:
                 publish(sub, target/sub.name)
@@ -416,11 +498,13 @@ class DocumentLibrary:
             registry.put(db, *self.inspect(target, d))
             return d
 
-    def update_metadata(self, key, *, name=None, purpose=None, location=None, associations=None):
+    def update_metadata(self, key, *, name=None, purpose=None, location=None, associations=None, category_id=_UNCHANGED):
         with self.lock(True), registry.connect(self.db) as db:
             d, _ = self._get(db, key)
             self.checked(db)
             old = self.folder(d)
+            if category_id is not _UNCHANGED:
+                categories.assign(d, category_id, categories.load(self.categories))
             if name is not None:
                 d['document_name'] = name
             if purpose is not None:
@@ -432,7 +516,10 @@ class DocumentLibrary:
             validate(d)
             target = self.folder(d)
             if old != target:
-                publish(old, self.destination(d))
+                self.destination(d)
+            self._ensure_catalog(db, d)
+            if old != target:
+                publish(old, target)
             write(target/'document.json', d)
             registry.put(db, *self.inspect(target, d))
             return d
@@ -445,6 +532,7 @@ class DocumentLibrary:
             deleted = {}
             valid, issues = self.scan(deleted=deleted)
             with registry.connect(self.db) as db:
+                self._check_catalog(db)
                 stored = dict(registry.inventory(db))
                 differences = {k: dict(authority=valid.get(k), registry=stored.get(k))
                                for k in valid.keys() | stored.keys() if valid.get(k) != stored.get(k)}
@@ -466,6 +554,10 @@ class DocumentLibrary:
         """Check authoritative files without opening or creating a registry."""
         with self.lock():
             pending = {}
+            try:
+                categories.load(self.categories)
+            except (Error, OSError, ValueError, TypeError) as exc:
+                return dict(verified=0, issues=[f'Invalid category catalog: {exc}'], pending={})
             valid, issues = self.scan(deleted={}, pending=pending)
             return dict(verified=len(valid), issues=issues,
                         pending={key: state for key, (state, _) in pending.items()})
@@ -474,14 +566,23 @@ class DocumentLibrary:
         with self.lock(True):
             conflicts, pending = set(), {}
             valid, issues = self.scan(deleted={}, pending=pending, conflicts=conflicts)
+            catalog = categories.load(self.categories) if os.path.lexists(self.categories) else None
+            if catalog is None and self.db.is_file():
+                try:
+                    with registry.connect(self.db) as existing:
+                        check(not registry.indexed(existing), 'Missing category catalog')
+                except sqlite3.DatabaseError:
+                    pass  # A damaged legacy index can still be rebuilt from authority.
             candidate = self.state/f'candidate-{uuid4()}.sqlite3'
             with registry.connect(candidate, True) as db:
+                if catalog is not None:
+                    registry.sync_catalog(db, catalog)
                 for pair in valid.values():
                     registry.put(db, *pair)
             with registry.connect(candidate) as db:
                 check(db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
                       and not db.execute('PRAGMA foreign_key_check').fetchall()
-                      and dict(registry.inventory(db)) == valid, 'Candidate validation failed')
+                      and registry.catalog(db) == catalog and dict(registry.inventory(db)) == valid, 'Candidate validation failed')
             sync(candidate)
             sync(self.state)
             result = dict(issues=issues, verified=len(valid), installed=False, candidate=str(candidate),

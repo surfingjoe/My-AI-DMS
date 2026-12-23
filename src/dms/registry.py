@@ -32,13 +32,42 @@ def connect(path, create=False):
         db.execute('PRAGMA synchronous=FULL')
         if create:
             db.executescript(SCHEMA)
-        if db.execute('PRAGMA user_version').fetchone() != (1,):
+        if db.execute('PRAGMA user_version').fetchone() not in ((1,), (2,)):
             raise sqlite3.DatabaseError('Unknown registry version')
         db.row_factory = sqlite3.Row
         with db:
             yield db
     finally:
         db.close()
+
+
+def indexed(db):
+    return db.execute('PRAGMA user_version').fetchone()[0] == 2
+
+
+def catalog(db):
+    if not indexed(db):
+        return None
+    return {key: dict(name=name, active=bool(active))
+            for key, name, active in db.execute('SELECT category_id,name,active FROM categories')}
+
+
+def sync_catalog(db, definitions):
+    if not db.in_transaction:
+        db.execute('BEGIN IMMEDIATE')
+    if not indexed(db):
+        db.execute("""CREATE TABLE categories(
+            category_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
+            active INTEGER NOT NULL CHECK(active IN (0,1))) STRICT""")
+        db.execute("""CREATE TABLE document_categories(
+            document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents ON DELETE CASCADE,
+            category_id TEXT NOT NULL REFERENCES categories) STRICT""")
+        db.execute('PRAGMA user_version=2')
+    for key in catalog(db).keys() - definitions.keys():
+        db.execute('DELETE FROM categories WHERE category_id=?', (key,))
+    db.executemany("""INSERT INTO categories VALUES(?,?,?)
+        ON CONFLICT(category_id) DO UPDATE SET name=excluded.name, active=excluded.active""",
+        [(key, item['name'], item['active']) for key, item in definitions.items()])
 
 
 def remove(db, document_id):
@@ -54,14 +83,19 @@ def put(db, doc, revs):
                :organizational_location,:registered_at,:current_revision)""", doc)
     db.executemany("""INSERT INTO revisions VALUES(:revision_id,:document_id,:revision_sequence,
                    :original_filename,:submitted_at,:file_size,:sha256,:revision_note,:storage_path)""", revs)
+    if 'category_id' in doc:
+        db.execute('INSERT INTO document_categories VALUES(?,?)', (key[0], doc['category_id']))
     db.executemany('INSERT INTO document_associations VALUES(?,?)',
                    [(key[0], a) for a in doc['organizational_associations']])
 
 
 def inventory(db):
+    assignments = dict(db.execute('SELECT document_id,category_id FROM document_categories')) if indexed(db) else {}
     for row in db.execute('SELECT * FROM documents ORDER BY document_id'):
         d = dict(row)
         key = (d['document_id'],)
+        if key[0] in assignments:
+            d['category_id'] = assignments[key[0]]
         d['organizational_associations'] = [r[0] for r in db.execute(
             'SELECT association FROM document_associations WHERE document_id=? ORDER BY association', key)]
         revs = [dict(r) for r in db.execute(

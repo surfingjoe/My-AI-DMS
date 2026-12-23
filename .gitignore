@@ -16,6 +16,7 @@
 !/src/dms/__init__.py
 !/src/dms/__main__.py
 !/src/dms/library.py
+!/src/dms/categories.py
 !/src/dms/registry.py
 !/src/dms/storage.py
 !/src/dms/web.py

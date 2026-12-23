@@ -24,7 +24,44 @@ Save the UUID or urn:uuid reference. Filters are optional exact matches. A name 
 
 ## Browser
 
-Filter the registry by name or purpose text, location and association. Register with a file, name, purpose and location. Enter associations one per line. Open a registration to bookmark its UUID page, edit, relocate, submit with a note or inspect history. Current follows the current sequence. Select a specific revision for a stable submission. Text and Markdown display as escaped text, apparent PDFs open inline where supported and other formats download. Use Download for exact bytes. Verify checks files independently of SQLite.
+Filter the registry by name or purpose text, location, association and category. Register with a file, name, purpose and location. Enter associations one per line. Open a registration to bookmark its UUID page, edit, relocate, submit with a note or inspect history. Current follows the current sequence. Select a specific revision for a stable submission. Text and Markdown display as escaped text, apparent PDFs open inline where supported and other formats download. Use Download for exact bytes. Verify checks files independently of SQLite.
+
+## Categories
+
+Choose **Manage Categories** to create, rename, deactivate or reactivate a
+category. Personal and Institutional are the initial choices. Use **Unclassified**
+to leave a document without a category. Classification is independent of location,
+associations and usage rights. Select a category during registration or under
+**Edit registration**. Changing it creates no content revision.
+
+An inactive category remains visible on existing documents and in the registry
+filter. You can keep or clear it on an existing registration. To remove an unused
+category, check the confirmation box and choose **Remove**. If any active, pending
+or recoverably deleted document still references it, deactivate it instead.
+
+In the CLI, copy a category UUID from the output of `dms_local categories`.
+Use `--category-id "$category_id"` with register, or edit an existing document
+with the following commands.
+
+```sh
+dms_local classify "$key" "$category_id"
+dms_local unclassify "$key"
+```
+
+### Compatibility and recovery
+
+Before any upgrade, preserve a consistent backup of the entire library root.
+Legacy registrations remain unclassified until assigned. New libraries start
+with a catalog. On a v0.2.0 library, the first category assignment or catalog
+change creates `Categories/catalog.json` and upgrades the derived registry to
+version 2. Older software cannot use this registry or classified registrations.
+Rollback requires the matching complete pre-upgrade backup.
+
+Keep the Categories directory with the document and Trash trees. If catalog
+publication succeeds but the SQLite commit is interrupted, preserve the state,
+inspect the authoritative catalog, run verification and rebuild the derived
+index from intact authority. If definitions are lost or damaged, recover them
+from backup. Rebuilding cannot reconstruct missing definitions from UUIDs.
 
 ## Delete and restore
 
