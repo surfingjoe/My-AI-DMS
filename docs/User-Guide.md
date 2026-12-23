@@ -26,6 +26,27 @@ Save the UUID or urn:uuid reference. Filters are optional exact matches. A name 
 
 Filter the registry by name or purpose text, location, association and category. Register with a file, name, purpose and location. Enter associations one per line. Open a registration to bookmark its UUID page, edit, relocate, submit with a note or inspect history. Current follows the current sequence. Select a specific revision for a stable submission. Text and Markdown display as escaped text, apparent PDFs open inline where supported and other formats download. Use Download for exact bytes. Verify checks files independently of SQLite.
 
+### Registry controls
+
+Home shows the matching count against the active collection. Choose 10, 25,
+50 or 100 rows per page. The default is 25. First, Prev, Next and Last move
+through pages. Wide windows also show page numbers. Filter searches the
+entire active collection. Clear removes the filters. A new page load, including
+submitting filters, resets the page size, sort and column widths.
+
+Select a heading to sort all matches and select it again to reverse order.
+Document sorts by name. Purpose appears below the link. Revision is the
+current registered sequence. Registered shows the recorded calendar date.
+Drag a heading divider to resize. Keyboard users can focus a heading,
+press Enter or Space to sort, and use Shift with Left or Right to resize.
+Follow the document link to view full details and history.
+
+On narrow screens, choose **Filters** to reveal the search controls.
+Additional fields appear below each document. The sort list includes fields
+that no longer have visible headings. Trash uses the same page and sort
+controls, with deletion time, status, identity and revision count.
+Without JavaScript the full matching HTML table and links remain available.
+
 ## Categories
 
 Choose **Manage Categories** to create, rename, deactivate or reactivate a

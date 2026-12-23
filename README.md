@@ -37,6 +37,7 @@ The printed URL is the browser address. DMS still listens on HTTP at `127.0.0.1:
 * [Installation and backup](docs/Installation.md) and [operations and recovery](docs/User-Guide.md)
 * [Architecture](docs/Architecture.md) and [Python interface](docs/Integration-Interface.md)
 * [Security](docs/Security.md) and [known limitations](docs/Known-Limitations.md)
+* [Local Tabulator assets and browser verification](docs/Tabulator.md)
 * [Change history](CHANGELOG.md)
 
 Git includes only explicitly reviewed paths. Extend .gitignore when adding source or tests. Keep library roots, exports, logs and credentials outside the checkout.

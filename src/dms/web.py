@@ -62,7 +62,16 @@ def issue_text(issue, home):
 
 DOC = re.compile(r'/documents/([0-9a-f-]{36})(?:/(.*))?')
 TRASH = re.compile(r'/trash/([0-9a-f-]{36})(/restore)?')
-CSS = Path(__file__).with_name('static')/'dms.css'
+STATIC = Path(__file__).with_name('static')
+ASSETS = {
+    '/dms.css': 'text/css',
+    '/register.js': 'text/javascript',
+    '/registry.js': 'text/javascript',
+    '/registry.css': 'text/css',
+    '/tabulator/tabulator.min.css': 'text/css',
+    '/tabulator/tabulator.min.js': 'text/javascript',
+    '/tabulator/LICENSE': 'text/plain; charset=utf-8',
+}
 
 
 def fields(pairs):
@@ -234,10 +243,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(v.trash_detail(item, self.token, self.restore_proof(item), report['blocked']))
         if path == '/categories':
             return self.send_body(v.manage_categories(self.lib.list_categories(), self.token))
-        if path == '/register.js':
-            return self.send_body(CSS.with_name('register.js').read_bytes(), 'text/javascript')
-        if path == '/dms.css':
-            return self.send_body(CSS.read_bytes(), 'text/css')
+        if path in ASSETS:
+            return self.send_body((STATIC/path[1:]).read_bytes(), ASSETS[path])
         if path == '/':
             notice = query.get('notice','')
             if not secrets.compare_digest(self.signature('registry',notice).encode(),query.get('signature','').encode()):

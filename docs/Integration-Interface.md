@@ -69,3 +69,8 @@ authorization boundary. It offers no download of retained originals, purge
 action or machine endpoint. A successful submission redirects to the active
 document under its original UUID. If a request is interrupted, refresh Trash
 and check the active registration before retrying.
+
+The Home and Trash registries use [locally bundled Tabulator](Tabulator.md).
+The browser submits the existing Home filters as query parameters and uses
+the resulting HTML for local sorting and paging. No paging, filtering or
+credential changes apply to the [application API](Programmatic-API.md).

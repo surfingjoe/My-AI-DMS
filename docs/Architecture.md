@@ -1,6 +1,6 @@
 # Architecture
 
-`dms.__main__` maps argparse commands to Python calls and serializes results as JSON. `web.server` runs a threaded HTTP server. Its handler validates forms and dispatches to the same `library.DocumentLibrary`. `web_views` renders HTML with local CSS and a small registration script. Python callers import the library directly. There is no separate database service.
+`dms.__main__` maps argparse commands to Python calls and serializes results as JSON. `web.server` runs a threaded HTTP server. Its handler validates forms and dispatches to the same `library.DocumentLibrary`. `web_views` renders HTML with local CSS, a registration script and optional registry enhancement. Python callers import the library directly. There is no separate database service.
 
 ## Files under one root
 
@@ -84,3 +84,16 @@ the same byte verification helper as retrieve. Metadata and any selected
 bytes are captured before releasing the lock. The API projects explicit
 public fields and constructs the complete response before sending headers.
 Consumers must still check for incomplete transfer. See the [v1 contract](Programmatic-API.md).
+
+## WP-04 registry presentation
+
+The active and Trash views render escaped HTML tables under the human UI
+authorization boundary. The existing active search and exact category,
+location and association filters run before pagination. A local adapter
+reads text and server-generated links from the fallback table and supplies
+the complete matching set to Tabulator. It uses DOM text nodes for metadata,
+including the responsive detail fields. No browser API token, registry
+JSON endpoint or external service is involved. The adapter hides the fallback
+only after the table is built. The server allows only named local asset paths.
+The API, lifecycle operations, authoritative data and SQLite schema are unchanged.
+See [Tabulator](Tabulator.md) for dependency and verification details.

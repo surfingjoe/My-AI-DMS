@@ -46,3 +46,12 @@
 !/tests/api_suite.py
 !/tests/test_tokens.py
 !/docs/Programmatic-API.md
+!/docs/Tabulator.md
+!/src/dms/static/registry.js
+!/src/dms/static/registry.css
+!/src/dms/static/tabulator/
+!/src/dms/static/tabulator/LICENSE
+!/src/dms/static/tabulator/tabulator.min.css
+!/src/dms/static/tabulator/tabulator.min.js
+!/tests/registry_browser.cjs
+!/tests/registry_browser.py

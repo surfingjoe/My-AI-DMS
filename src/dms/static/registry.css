@@ -1,0 +1,81 @@
+/* Registry pages only. Keep the existing navigation and form controls. */
+nav,main{max-width:1540px}
+nav{padding-block:1rem}
+main{padding-block:1.75rem 4rem}
+h1{margin:0 0 1.2rem;line-height:1.2;font-size:clamp(1.6rem,3vw,2.15rem);letter-spacing:-.035em}
+.filters.row{display:grid;grid-template-columns:1.45fr 1fr 1fr 1fr auto;gap:1rem;padding:1.1rem 1.25rem}
+.filters label,.registry-tools{min-width:0;font-size:.9rem}
+.filters input,.filters select{margin-top:.35rem;min-width:0;height:2.65rem;text-overflow:ellipsis}
+.actions,.registry-tools,#pager:not([hidden]),.tabulator-pages{display:flex;align-items:center;gap:.35rem}
+.actions{gap:1rem;height:2.65rem}
+.actions button{padding:.5rem 1.4rem}
+.registry-tools{justify-content:space-between;gap:.8rem;flex-wrap:wrap;margin:1.35rem 0 .8rem}
+.count{font-weight:700}
+#position{color:#526974;margin-left:1rem;white-space:nowrap}
+#pager{flex-wrap:wrap}
+#pager label{font-size:.84rem;min-width:auto;margin:0 .2rem 0 0;flex:none}
+#pager select,#pager button{width:auto;background:white;border:1px solid #c2d2d8;color:#164958;min-height:2.25rem;min-width:2.25rem;padding:.3rem .55rem}
+#pager select{margin-right:.65rem}
+#pager button:disabled{color:#74868c;background:#edf2f4;cursor:default}
+#pager button:enabled:hover{border-color:#006859}
+#pager button.active{background:#006859;color:white;border-color:#006859}
+#grid:empty{display:none}
+#grid{background:white;border:1px solid #ccdce1;border-radius:12px;font:inherit;color:inherit}
+#grid .tabulator-header{border-bottom:1px solid #c8d9de;color:#28495b;font-size:.88rem}
+#grid .tabulator-col{background:#e8f0f3;text-align:left;border-right-color:#c3d4db}
+#grid .tabulator-col:hover{background:#dce9ed}
+#grid .tabulator-col-content{padding:13px 14px}
+#grid .tabulator-col-title{white-space:nowrap;overflow-wrap:normal;padding-right:18px}
+#grid .tabulator-col-sorter{right:0}
+#grid .tabulator-arrow{border-width:0 5px 5px;border-bottom-color:#869ea8}
+#grid [aria-sort=ascending] .tabulator-arrow{border-bottom-color:#006859}
+#grid [aria-sort=descending] .tabulator-arrow{border-width:5px 5px 0;border-top-color:#006859}
+#grid .tabulator-col-resize-handle:hover{background:#429486}
+#grid .tabulator-row{background:white;border-bottom:1px solid #dce6e9;color:#243f4e}
+#grid .tabulator-row:last-child{border-bottom:none}
+#grid .tabulator-row:hover,#grid .tabulator-row:focus-within{background:#f3faf9}
+#grid .tabulator-cell{border:none;white-space:normal;overflow-wrap:anywhere;line-height:1.45;padding:15px 14px;font-size:.94rem}
+#grid .field-name a{font-weight:700;font-size:1rem;text-decoration-thickness:1px;text-underline-offset:3px}
+#grid .secondary{color:#526976;font-size:.875rem;margin-top:4px;white-space:pre-wrap}
+#grid .classification{display:inline-block;max-width:100%;background:#e8f5f2;color:#155e56;padding:.14rem .52rem;border-radius:6px;font-size:.86rem;font-weight:600}
+#grid .field-registered,#grid .field-revision,#grid time{white-space:nowrap;font-variant-numeric:tabular-nums}
+#grid .tabulator-responsive-collapse{border:none;padding:0 14px 16px;white-space:normal;overflow-wrap:anywhere}
+#grid dl{display:grid;grid-template-columns:7.5rem minmax(0,1fr);font-size:.87rem;gap:.45rem;background:transparent;border:none;margin:0;padding:0}
+#grid dt{white-space:nowrap}
+#grid :focus-visible,#pager :focus-visible{outline:3px solid #127eaa;outline-offset:-3px}
+#grid a:focus-visible{outline-offset:2px}
+.empty{padding:2rem;text-align:center}
+.empty h2{font-size:1.15rem;margin:.5rem}
+#fallback th,#fallback tr td:nth-last-child(2),#fallback tr td:last-child{white-space:nowrap}
+.compact-controls{display:none}
+@media(max-width:1160px){
+ .compact-controls{display:flex;align-items:center;gap:.65rem;margin:.85rem 0}
+ .compact-controls select{width:auto;min-width:0;font-size:.9rem}
+ .compact-controls button{display:none}
+}
+@media(max-width:1020px){
+ .filters.row{grid-template-columns:1fr 1fr}
+ .actions{grid-column:1/-1}
+}
+@media(max-width:740px){
+ nav{font-size:.9rem;gap:.6rem 1rem}
+ nav strong{width:100%}
+ .compact-controls button{display:block;white-space:nowrap;font-size:.9rem}
+ .compact-controls select{flex:1}
+ .compact-controls + .filters.row:not(.expanded){display:none}
+ .filters.row{margin-top:.8rem;gap:.7rem;padding:.85rem}
+ .filters label:first-child{grid-column:1/-1}
+ .filters label:nth-child(4){grid-column:1}
+ .actions{grid-column:2;gap:.6rem;justify-content:end}
+ .actions button{padding:.55rem .85rem}
+ #pager label{font-size:.78rem}
+ #pager select{margin-right:0}
+ #pager button,#pager select{padding:.28rem .4rem;min-width:2rem}
+ .tabulator-pages{display:none}
+}
+@media(max-width:370px){
+ .filters.row{grid-template-columns:minmax(0,1fr)}
+ .filters .actions{grid-column:1;justify-content:start}
+ #pager label{display:none}
+}
+#grid .tabulator-header .tabulator-col-resize-handle{vertical-align:bottom}

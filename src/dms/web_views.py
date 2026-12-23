@@ -2,10 +2,14 @@
 from html import escape as e
 
 
-def page(title, body):
+def page(title, body, *, registry=False):
+    assets = """<link rel="stylesheet" href="/tabulator/tabulator.min.css">
+<link rel="stylesheet" href="/registry.css">
+<script defer src="/tabulator/tabulator.min.js"></script>
+<script defer src="/registry.js"></script>""" if registry else ''
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{e(title)} · My-AI</title><link rel="stylesheet" href="/dms.css">
+<title>{e(title)} · My-AI</title><link rel="stylesheet" href="/dms.css">{assets}
 <header><nav><strong>My-AI <small>Evaluation</small></strong>
 <a href="/">Home</a><a href="/register">Register document</a>
 <a href="/trash">Trash</a><a href="/categories">Manage Categories</a><a href="/verify">Integrity</a></nav></header>
@@ -18,6 +22,19 @@ def select(name, label, options, value='', placeholder='All'):
     return f'<label>{label}<select name="{name}"><option value="">{placeholder}</option>{items}</select></label>'
 
 
+def registry_table(columns, rows, total, empty):
+    count = f'{len(rows)} of {total} documents'
+    if not rows:
+        return f'<p role="status">{count}</p><section class="empty"><h2>{empty}</h2></section>'
+    headings = ''.join(f'<th scope="col" data-field="{field}">{title}</th>' for field, title in columns)
+    return f"""<div class="registry-tools">
+    <div><span class="count">{count}</span><span id="position" aria-live="polite"></span></div>
+    <div id="pager" hidden></div></div>
+    <div id="grid"></div>
+    <section id="fallback"><table><thead><tr>{headings}</tr></thead>
+    <tbody>{''.join(rows)}</tbody></table></section>"""
+
+
 def inventory(docs, query, notice, catalog):
     category = query.get('category_id', '')
     search = query.get('q', '')
@@ -25,11 +42,11 @@ def inventory(docs, query, notice, catalog):
     assoc = query.get('association', '')
     locations = {d['organizational_location'] for d in docs}
     associations = {a for d in docs for a in d['organizational_associations']}
-    filters = f"""<form class="row"><label>Name or purpose<input type="search" name="q" value="{e(search)}"></label>
+    filters = f"""<form class="row filters"><label>Name or purpose<input placeholder="Search documents" type="search" name="q" value="{e(search)}"></label>
     {select('location','Location',locations,loc)}
     {select('association','Association',associations,assoc)}
     {category_select(catalog, category, filtering=True)}
-    <button>Filter</button><a href="/">Clear</a></form>"""
+    <div class="actions"><button>Filter</button><a href="/">Clear</a></div></form>"""
     rows = []
     for d in sorted(docs, key=lambda d: d['document_name'].casefold()):
         if (category and category != d.get('category_id', 'unclassified') or
@@ -39,11 +56,14 @@ def inventory(docs, query, notice, catalog):
             continue
         rows.append(f"""<tr><td><a href="/documents/{d['document_id']}">{e(d['document_name'])}</a>
         <div>{e(d['purpose'])}</div></td><td>{e(category_label(d, catalog))}</td><td>{e(d['organizational_location'])}</td>
+        <td>{e(' · '.join(d['organizational_associations'])) or '—'}</td>
         <td>{d['current_revision']}</td><td>{e(d['registered_at'][:10])}</td></tr>""")
-    return page('Document registry', f'<p role="status">{e(notice)}</p>'+filters+f"""<p>{len(rows)} of {len(docs)} documents</p>
-    <section><table><tr><th>Document &amp; purpose</th><th>Category</th><th>Location</th><th>Current revision</th>
-    <th>Registered</th></tr>{''.join(rows)}</table></section>
-    <p><a class="button" href="/register">Register document</a></p>""")
+    columns = [('name', 'Document'), ('category', 'Category'), ('location', 'Location'),
+               ('associations', 'Associations'), ('revision', 'Revision'), ('registered', 'Registered')]
+    empty = 'No matching documents' if docs else 'No documents registered'
+    status = f'<p role="status">{e(notice)}</p>' if notice else ''
+    return page('Document registry', status + filters + registry_table(columns, rows, len(docs), empty)
+                + '<p><a class="button" href="/register">Register document</a></p>', registry=True)
 
 
 def form(path, token, fields, action, upload=False):
@@ -177,14 +197,16 @@ def trash(report):
         category = e(trash_category(item)) if doc else '—'
         count = len(item['revisions']) if doc else '—'
         state = TRASH_STATES[item['state']]
+        location = e(item['original_location']) if doc else '—'
         rows.append(f"""<tr><td><a href="/trash/{key}">{name}</a><div>{key}</div></td>
-        <td>{category}</td><td>{count}</td><td>{e(item.get('deleted_at', '—'))}</td><td>{state}</td></tr>""")
+        <td>{category}</td><td>{location}</td><td>{count}</td>
+        <td>{e(item.get('deleted_at', '—'))}</td><td>{state}</td></tr>""")
     warning = TRASH_WARNING if report['blocked'] else ''
-    if not rows:
-        return page('Trash', warning+'<p>Trash is empty.</p>')
-    return page('Trash', warning+f"""<p>Open a document to inspect its history and review restoration.</p>
-    <section><table><tr><th>Document and UUID</th><th>Category</th><th>Revisions</th>
-    <th>Deletion recorded</th><th>Status</th></tr>{''.join(rows)}</table></section>""")
+    columns = [('name', 'Document'), ('category', 'Category'), ('location', 'Original location'),
+               ('revision', 'Revisions'), ('deleted', 'Deleted'), ('state', 'Status')]
+    intro = '<p>Open a document to inspect its history and review restoration.</p>' if rows else ''
+    return page('Trash', warning + intro + registry_table(columns, rows, len(rows), 'Trash is empty.'),
+                registry=True)
 
 
 def trash_detail(item, token, proof, blocked):

@@ -279,3 +279,53 @@ has SHA-256 `a7ce73abfe4e394317c0fe6db86ea136b3a2a784adb8fff38eb0f076ce060631`.
 The private project records and evidence are excluded from Git.
 Representative load, real client trust, network restrictions, deployment
 identity and operational recovery remain release verification tasks.
+
+## WP-04 development review — local Tabulator registries
+
+The accepted WP-01 checkpoint is `bbe3437d7ce9ab28fe15f92a0ce9a1d9212c6a24`.
+The working tree adds [Tabulator 6.7.1](Tabulator.md) to Home and Trash.
+No storage, registry reconstruction, authorization or API contract changes
+were required.
+
+### Automated results
+
+Using disposable libraries, Python 3.14.4 and SQLite 3.46.1, the complete
+regression passed 101/101 cases. The totals are 60 core and CLI, 21 human
+HTTP, 8 reverse-proxy compatibility and 12 programmatic API. Reproduce with
+the three WP-01 suite commands above in a fresh evidence directory.
+
+The separate [browser suite](Tabulator.md#browser-verification) passed using
+Node 24.11.1, playwright-core 1.66.1, Chromium 158.0.8127.0 and local
+Liberation Sans. It used a populated collection with 103 active and 12
+retained documents and an independent empty collection. These browser
+checks are additional to the 101 regression cases.
+
+| Plan checks | Expected and observed | Result |
+|---|---|---|
+| UI-01, UI-02, UI-V01 | Default 25. At each of 10, 25, 50 and 100, every active link appeared once across all pages. Counts and page positions agreed. Trash paging also passed. | Pass |
+| UI-03, UI-04, UI-08, UI-V02 | Numeric revision sorting placed 10 above 3. Search by purpose combined with location, association and category produced the expected 8 of 103. Dates sorted across the matches. Name and narrow-screen sort controls worked. | Pass |
+| UI-05, UI-06, UI-V03 | Active viewport widths 1440, 1024, 768, 390 and 320 pixels and Trash widths 1440 and 390 showed no measured page overflow or cell/header clipping. Long locations and titles remained accessible. Pointer resizing changed document width from 432 to 475 pixels. Keyboard resizing changed it to 459. | Pass |
+| UI-07, UI-09, UI-V04 | Keyboard sorting, normal links, lifecycle navigation, category labels, empty and zero-match states, HTML escaping and no-JavaScript fallback passed. Trash review restored the original UUID and changed counts to 104 active and 11 retained. Existing HTTP tests covered operation failures. | Pass |
+| UI-10, UI-V05 | HTTP checks matched pinned JS, CSS and license digests. The enhanced browser context intercepted requests and rejected unexpected origins and API paths. No external requests, API calls, browser errors or CSP errors were observed. | Pass |
+| UI-11, UI-V06 | The API suite retained its complete unpaginated inventory despite UI filtering. The registry uses the human HTML response without an application token. | Pass |
+
+The first pointer drag exposed a header handle alignment issue. The corrected
+alignment and keyboard resize behavior passed the final run. Local evidence
+in `evidence/wp04/` includes core, http, api, browser.log, socket audit,
+fixture snapshots, PNG captures, review.html and screenshots.sha256.
+The source, vendor, fixture and test manifest SHA-256 is
+`f303810663d3b837b54805d8ef983eafe76a7b4e2dc090b511360ae4169c28ca`.
+The screenshot gallery is local and excluded from Git.
+
+Full filtered HTML still reaches the browser. Large-collection performance,
+other browser engines, assistive technology and operational asset availability
+remain unverified. No deployment or release verification was undertaken.
+
+### Interactive user evaluation
+
+UI-V09 passed. The user evaluated WP-02 categories, WP-03 Trash and
+restoration, and WP-04 registry presentation on a separate loopback
+instance seeded with 103 active and 12 deleted documents. The user
+reported “Everything works” and approved proceeding. No issues were
+reported. This records overall acceptance of the fixture workflows.
+Individual checklist observations and browser details were not supplied.

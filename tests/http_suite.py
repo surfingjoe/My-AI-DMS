@@ -62,6 +62,41 @@ class Browser(unittest.TestCase):
         self.assertIn(b'Document deleted',self.request(p,410))
         self.assertEqual(self.request(new+'/revisions/1/download'),files[0].read_bytes())
 
+    def test_UI_V10_registry_assets(self):
+        import hashlib
+        assets = {
+            '/tabulator/tabulator.min.js': ('text/javascript', '4e218e8d309e9b704089e7808f5484f5257ea645ba4e4808c0ae13969500d55c'),
+            '/tabulator/tabulator.min.css': ('text/css', 'ff598d8e961398e09a8e52ab21740e5ed952c84feebbdacec8f8a362dd3f73db'),
+            '/tabulator/LICENSE': ('text/plain', '191a2ee554684e1064c897b432f0e1bc6dfa714ca045d3f6ea2cf692cbd398b7'),
+            '/registry.js': ('text/javascript', None),
+            '/registry.css': ('text/css', None),
+        }
+        for url, (mime, sha) in assets.items():
+            data = self.request(url)
+            self.assertEqual(self.headers.get_content_type(), mime)
+            if sha:
+                self.assertEqual(hashlib.sha256(data).hexdigest(), sha)
+        for path in ('/', '/trash'):
+            page = self.request(path)
+            for url in assets:
+                if not url.endswith('LICENSE'):
+                    self.assertIn(url.encode(), page)
+            self.assertNotIn(b'/api/', page)
+            self.assertNotIn(b'https://', page)
+            self.assertIn("script-src 'self'", self.headers['Content-Security-Policy'])
+        self.request('/tabulator/../web.py', 404)
+        self.assertNotIn(b'tabulator.min', self.request('/register'))
+
+    def test_UI_V04_V07_registry_fallback(self):
+        self.assertIn(b'No documents registered', self.request('/'))
+        self.meta.update(name='A <title>', purpose='Purpose <script>bad()</script>', associations='A & B')
+        path = self.register()
+        page = self.request('/?q=purpose&association=A+%26+B&category_id=unclassified')
+        for value in (b'A &lt;title&gt;', b'A &amp; B', b'&lt;script&gt;', path.encode(), b'1 of 1 documents'):
+            self.assertIn(value, page)
+        self.assertNotIn(b'<script>bad()', page)
+        self.assertIn(b'No matching documents', self.request('/?q=no-such-query'))
+
     def test_UE05_23_home(self):
         self.register()
         conflict = self.post('/register',400,('x.txt',b'copy'),existing='Projects',**self.meta)
