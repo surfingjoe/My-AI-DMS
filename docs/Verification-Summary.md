@@ -217,3 +217,65 @@ Trash inspection hashes the active and retained originals. Representative
 performance, power-loss recovery and deployed authorization remain unverified.
 The programmatic inventory check in this stage used the strict core operation.
 HTTP API behavior remains deferred.
+
+## WP-01 development review — HTTPS API v1 and application tokens
+
+The WP-01 working tree is based on the accepted WP-03 checkpoint
+`ec3be685df737a170fd1e8990cee7cefbc39e1bb`. The
+[consumer contract](Programmatic-API.md), [credential procedures](Security.md#application-credentials)
+and [proxy example](Installation.md#apache-routing-for-v1) describe this build.
+
+The test suites used Python 3.14.4, SQLite 3.46.1, disposable fixture roots
+and IPv4 loopback. All 99 automated cases passed. The 60 core/CLI cases
+include both credential tests. The 27 human HTTP cases comprise 19 browser
+interface tests and 8 public-origin compatibility tests. The remaining 12
+cases exercised the programmatic HTTP boundary.
+
+| Plan checks | Expected and observed | Result |
+|---|---|---|
+| CORE-V07 | Terminal-only CLI issuance and replacement, listing without secrets or verifiers, independent revocation, expiry, owner modes, failed replacement rollback and registry rebuild isolation passed. No issued plaintext found in fixture storage. | Pass |
+| API-V01–V05, UI-V06 | Inventory count and unique sorted IDs matched the fixture independently of UI filtering. Rename, associations containing punctuation, category rename and deactivation, legacy unclassified fields, timestamps, null/empty notes and current sequence/UUID matched authority. | Pass |
+| API-V06–V07 | Numbered historical and current originals matched bytes and SHA-256 after a later submission. Zero-byte and UTF-8 filenames passed. An exclusive lock probe was blocked during the verified byte read. Corruption and missing originals were rejected. | Pass |
+| API-V08 | Stray entries, damaged originals, explicitly partial rebuild, mismatched SQL and missing registry all prevented complete inventory. Errors carried no successful inventory fields. | Pass |
+| API-V09 | Invalid requests and identities, unsupported paths and versions, unknown sequences, unavailable stores and lifecycle errors were distinguishable. | Pass |
+| API-V10–V11, V14–V15 | Invalid, duplicate, absent, replaced and revoked credentials failed. Independent inventory, metadata and active-read permissions were enforced. Mutating methods, UI access with Bearer and management routes were denied. Application logs omitted credentials. | Pass |
+| API-V12 | Existing core, CLI, human HTTP and proxy compatibility regression remained green. | Pass |
+| API-V16 | Pending deletion, deletion and interrupted restoration produced distinct states and stayed out of inventory. Verified empty inventory succeeded. Restoration returned the same document and revision UUIDs. | Pass |
+| API-V13, DEP-V04, DEP-V06 | Actual deployed Apache, approved client network, certificate trust and acquisition from the intended Local-RAG runtime were outside this checkpoint. | Unverified in deployment |
+
+### Independent local HTTPS check
+
+A separate ephemeral Apache 2.4.66 process used its own temporary server
+root, high loopback ports, TLS certificate for localhost, Basic password file
+and fixture DMS instance. Configuration syntax passed. The untrusted certificate
+failed validation. With the fixture certificate explicitly trusted, the human
+UI required Basic, Bearer could not access Trash or submit category changes,
+Basic could not authenticate to the API, and authorized API requests returned
+metadata and exact bytes. A mutation returned 405. Revocation took effect
+on the next request. Fixture Apache logs did not contain the test token.
+Both curl 8.18.0 and Python examples extracted from the contract passed over
+TLS with OpenSSL 3.5.5. This additional check is outside the 99 suite cases.
+It does not establish production configuration or interactive user acceptance.
+
+### Reproduction and evidence
+
+Use an isolated checkout with the test fixtures and DMS_PUBLIC_ORIGIN unset.
+Run from the repository root with permission to bind loopback sockets.
+
+```sh
+umask 077
+mkdir -p data evidence
+export PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1
+export RUN=$(mktemp -d evidence/wp01.XXXXXXXX)
+python3 tests/runner.py > "$RUN/core" 2>&1
+python3 tests/http_suite.py > "$RUN/http" 2>&1
+python3 tests/api_suite.py > "$RUN/api" 2>&1
+```
+
+Local ignored evidence under evidence/wp01/ includes core, tokens, api, http,
+https.py, https.log, the socket audit, fixture snapshots and manifest.
+The source, tests, fixtures, static assets, contract and HTTPS harness manifest
+has SHA-256 `a7ce73abfe4e394317c0fe6db86ea136b3a2a784adb8fff38eb0f076ce060631`.
+The private project records and evidence are excluded from Git.
+Representative load, real client trust, network restrictions, deployment
+identity and operational recovery remain release verification tasks.

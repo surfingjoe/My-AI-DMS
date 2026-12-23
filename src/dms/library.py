@@ -337,28 +337,47 @@ class DocumentLibrary:
         check(active == stored, 'Registry mismatch')
         return stored, deleted, pending
 
-    def _read_snapshot(self):
+    def strict_inventory(self, *, with_categories=False):
+        """Return UUID-ordered pairs and optionally the same snapshot's catalog."""
         try:
             with self.lock(), registry.connect(self.db) as db:
-                return self._snapshot(db)
+                active, _, _ = self._snapshot(db)
+                pairs = [(d, revs[d['current_revision'] - 1]) for d, revs in active.values()]
+                if with_categories:
+                    return pairs, categories.load(self.categories)
+                return pairs
         except (Error, OSError, sqlite3.Error, ValueError, TypeError, KeyError,
                 AttributeError, RecursionError) as exc:
             raise InventoryIncomplete('Cannot establish complete inventory') from exc
 
-    def strict_inventory(self):
-        """Return UUID-ordered (registration, current revision) pairs or fail."""
-        active, _, _ = self._read_snapshot()
-        return [(d, revisions[d['current_revision'] - 1]) for d, revisions in active.values()]
+    def read_active(self, key, sequence=None):
+        """Classify and read one verified document without releasing the shared lock."""
+        key = identity(key)
+        with self.lock(), registry.connect(self.db) as db:
+            active, deleted, pending = self._snapshot(db)
+            if key in pending:
+                return pending[key][0], None
+            if key in deleted:
+                return 'deleted', None
+            if key not in active:
+                return 'missing', None
+            d, revs = active[key]
+            category = categories.load(self.categories).get(d.get('category_id'))
+            content = None
+            if sequence is not None:
+                if type(sequence) is not int or not 1 <= sequence <= len(revs):
+                    return 'revision_missing', None
+                content = self._revision_bytes(revs[sequence - 1])
+            return 'active', (d, revs, category, content)
 
     def lifecycle_state(self, key):
         """Classify a verified UUID. Inconclusive inspection raises InventoryIncomplete."""
         key = identity(key)
-        active, deleted, pending = self._read_snapshot()
-        if key in pending:
-            return pending[key][0]
-        if key in deleted:
-            return 'deleted'
-        return 'active' if key in active else 'missing'
+        try:
+            return self.read_active(key)[0]
+        except (Error, OSError, sqlite3.Error, ValueError, TypeError, KeyError,
+                AttributeError, RecursionError) as exc:
+            raise InventoryIncomplete('Cannot establish complete inventory') from exc
 
     def checked(self, db, partial=False):
         self._check_catalog(db)
@@ -414,13 +433,16 @@ class DocumentLibrary:
         return dict(label=d['organizational_location']+'/'+d['document_name'],
                     reference='urn:uuid:'+d['document_id'])
 
+    def _revision_bytes(self, revision):
+        return verify(self.home/revision['storage_path'], revision)
+
     def retrieve(self, key, sequence=None, output=None):
         with self.lock(), registry.connect(self.db) as db:
             d, revs = self._get(db, key)
             n = d['current_revision'] if sequence is None else sequence
             check(type(n) is int and 1 <= n <= len(revs), 'Unknown revision')
             r = revs[n-1]
-            data = verify(self.home/r['storage_path'], r)
+            data = self._revision_bytes(r)
             if output is None:
                 return data
             out = Path(output).resolve()

@@ -41,3 +41,8 @@
 !/tests/fixtures/3/Requirements.md
 !/tests/fixtures/4/Reference.pdf
 !/tests/fixtures/5/revision.json
+!/src/dms/api.py
+!/src/dms/tokens.py
+!/tests/api_suite.py
+!/tests/test_tokens.py
+!/docs/Programmatic-API.md

@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 from . import DocumentLibrary, Error
 from . import web_views as v
+from . import api
 from .storage import component, location as validate_location
 from .library import DestinationConflict
 from .categories import CategoryError
@@ -108,6 +109,23 @@ def params(text):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        # BaseHTTPRequestHandler logs raw targets, including accidental secrets.
+        pass
+
+    def log_request(self, code='-', size='-'):
+        super().log_message('HTTP status %s', code)
+
+    def is_api(self):
+        path = self.path.partition('?')[0]
+        return path == '/api' or path.startswith('/api/')
+
+    def send_error(self, code, message=None, explain=None):
+        # BaseHTTPRequestHandler dispatches unsupported verbs here.
+        if code == 501 and self.is_api():
+            return api.serve(self)
+        return super().send_error(code, message, explain)
+
     def setup(self):
         super().setup()
         self.connection.settimeout(60)
@@ -126,12 +144,18 @@ class Handler(BaseHTTPRequestHandler):
         for k, value in headers.items():
             self.send_header(k.replace('_','-'), value)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != 'HEAD':
+            self.wfile.write(body)
 
     def problem(self, status, message):
         self.send_body(v.page(self.operation, '<p>'+v.e(message)+'</p>'), status=status)
 
     def handle_request(self):
+        if self.is_api():
+            return api.serve(self)
+        auth = self.headers.get_all('Authorization', [])
+        if auth and (len(auth) != 1 or not auth[0].lower().startswith('basic ')):
+            return self.send_body(b'Application credentials cannot access the UI.', 'text/plain', 403)
         path = self.path.split('?',1)[0]
         self.operation = {'/':'Cannot load the registry', '/register':'Cannot register document',
                           '/trash':'Cannot inspect Trash', 'restore':'Cannot restore document',

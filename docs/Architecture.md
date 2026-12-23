@@ -19,6 +19,7 @@ Trash/<document UUID>/
     staging/
     library.lock
     integrity.log
+.api-auth/tokens.sqlite3      application credential verifiers, when provisioned
 ```
 
 Entries appear as needed. Location may have several components. Document JSON contains document_id (UUID4), document_name, purpose, organizational_location, sorted unique organizational_associations, registered_at, ordered accepted_revision_ids, current_revision and optional category_id. Sequence starts at one and folders use at least four digits. The accepted list binds each position to a revision UUID. Neither folder order alone nor a version in the file establishes acceptance.
@@ -66,3 +67,20 @@ An existing slot reserves the UUID even when the tree and committed SQL
 row are already on the active side. Normal listing, strict inventory and
 direct retrieval exclude the document until that slot leaves Trash.
 A retry after SQL commit verifies the same tree and finishes archival.
+
+## WP-01 application interface
+
+The loopback handler reserves the lowercase /api namespace and passes it to
+api.py before browser routing. It rejects Bearer credentials on human pages.
+The proxy terminates TLS and authenticates the UI. DMS verifies application
+credentials independently for each API call. tokens.py owns the separate
+owner-only credential database. Registry initialization, recovery and
+reconstruction never import or modify credential records.
+
+strict_inventory(with_categories=True) returns verified active pairs and
+category definitions from one shared lock. read_active uses the same strict
+snapshot and classifies reserved UUIDs before lookup. A numbered read uses
+the same byte verification helper as retrieve. Metadata and any selected
+bytes are captured before releasing the lock. The API projects explicit
+public fields and constructs the complete response before sending headers.
+Consumers must still check for incomplete transfer. See the [v1 contract](Programmatic-API.md).

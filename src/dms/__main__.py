@@ -1,7 +1,7 @@
 import argparse
 import json
 import sys
-from . import DocumentLibrary
+from . import DocumentLibrary, tokens
 
 p = argparse.ArgumentParser()
 p.add_argument('--root', required=True)
@@ -25,6 +25,7 @@ for name, args in {
         if arg == '--sequence':
             options['type'] = int
         cmd.add_argument(arg, **options)
+tokens.add_commands(subs)
 args = vars(p.parse_args())
 lib = DocumentLibrary(args.pop('root'))
 command = args.pop('command')
@@ -35,6 +36,11 @@ method = {'categories':'list_categories', 'classify':'update_metadata', 'unclass
           'history':'list_revisions', 'revise':'submit_revision', 'rename':'update_metadata',
           'update':'update_metadata', 'associate':'update_metadata', 'rebuild':'rebuild_registry'}
 try:
+    if command == 'token':
+        if args['action'] in ('issue', 'replace') and not sys.stdout.isatty():
+            sys.exit('Issue or replace only on a private terminal. No change made.')
+        print(json.dumps(tokens.manage(lib.root, **args), indent=2))
+        sys.exit(0)
     if command == 'delete' and not args['confirm']:
         d, history = lib.document_history(args['key'])
         print(json.dumps(dict(name=d['document_name'], location=d['organizational_location'],

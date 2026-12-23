@@ -1,10 +1,10 @@
 # My-AI Document Management System
 
-v0.1.0 · single-user local evaluation prototype
+Development checkout · single-user DMS with read-only application access
 
 DMS keeps submitted files and their revision history in ordinary directories. JSON describes each registration and accepted submission. SQLite indexes the active library and can be reconstructed. A document UUID survives renaming, relocation and controlled restoration.
 
-The CLI, Python library and loopback browser interface share one implementation. Use disposable synthetic data for evaluation. The [verification summary](docs/Verification-Summary.md) separates automated results from outstanding independent checks. This baseline carries no deployment approval.
+The CLI, Python library, browser UI and [versioned read-only API](docs/Programmatic-API.md) share the DMS core. Use disposable synthetic data for evaluation. The [verification summary](docs/Verification-Summary.md) separates automated results from outstanding independent checks. This baseline carries no deployment approval.
 
 ## Try a fresh library
 
@@ -30,7 +30,7 @@ Leave `DMS_PUBLIC_ORIGIN` unset for the direct HTTP example above. For a private
 DMS_PUBLIC_ORIGIN=https://my-ai-eval.test:8675 .venv/bin/python -m dms.web --root "$demo/library" --port 8766
 ```
 
-The printed URL is the browser address. DMS still listens on HTTP at `127.0.0.1:8766`. A separately managed proxy must provide TLS, authentication and network access controls and preserve Host and Origin. See the [proxy contract](docs/Integration-Interface.md#browser-interface) and [security boundary](docs/Security.md) before use. [HTTPS-01](docs/My-AI_DMS_HTTPS_Compatibility_Change.md) awaits review and deployment testing.
+The printed URL is the browser address. DMS still listens on HTTP at `127.0.0.1:8766`. A separately managed proxy must provide TLS, authentication and network access controls and preserve Host and Origin. See the [proxy contract](docs/Integration-Interface.md#browser-interface) and [security boundary](docs/Security.md) before use. For application access, review [Apache routing](docs/Installation.md#apache-routing-for-v1) and [token administration](docs/Security.md#application-credentials). Deployed HTTPS verification remains outstanding.
 
 ## Documentation
 

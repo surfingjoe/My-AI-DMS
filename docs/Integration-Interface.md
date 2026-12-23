@@ -1,4 +1,8 @@
-# Python and browser interfaces
+# DMS interfaces
+
+For independent application clients use the [self-contained HTTPS API v1 contract](Programmatic-API.md).
+It specifies the three GET endpoints, credentials, permissions, examples, errors and integrity checks.
+
 
 Use the [checkout environment](Installation.md). The following read example assumes an initialized library and an active UUID or urn:uuid key.
 
@@ -21,6 +25,8 @@ Each operation takes its own lock. Separate calls can observe different states. 
 | register(source, name, location, purpose, associations=(), note=None, *, category_id=None) | Registration dictionary |
 | submit_revision(key, source, note=None) | Updated registration |
 | list_documents(location=None, association=None, purpose=None) | Filtered list of registrations |
+| strict_inventory(with_categories=False) | UUID-ordered document/current-revision pairs. With categories enabled, returns the pairs and catalog from one snapshot. Raises InventoryIncomplete on incomplete reads. |
+| read_active(key, sequence=None) | State and, for active documents, registration, revisions, category definition and optional verified bytes in a single locked read |
 | list_locations() | Organizational locations |
 | get_document(key), list_revisions(key) | Registration or ordered revision list respectively |
 | document_history(key) | Pair of registration and revision list |
@@ -53,9 +59,9 @@ The web server reads `DMS_PUBLIC_ORIGIN` once at startup. Restart to change it. 
 
 Supply one `https://hostname[:port]` with a lowercase ASCII DNS name. Labels use letters, digits and internal hyphens, up to 63 characters each and 253 total including dots. IP literals, decimal or hexadecimal numeric final labels, trailing dots and raw Unicode are unsupported. Use a decimal port from 1 through 65535 without leading zeros. Explicit 443 is removed. Empty settings, whitespace, controls, credentials, paths (even a trailing slash), queries, fragments, wildcards and lists fail before binding.
 
-Serve the site at the root. Forward the original Host and Origin unchanged. DMS requires exactly one matching Host and, for POST, exactly one matching Origin and a valid form token. Header values must match the canonical forms above. Configuring HTTPS replaces the local HTTP origin. Links, form targets and redirects remain relative to the browser origin.
+Serve the site at the root. Forward the original Host and Origin unchanged. DMS requires exactly one matching Host and, for browser POST, exactly one matching Origin and a valid form token. Header values must match the canonical forms above. Configuring HTTPS replaces the local HTTP origin. Links, form targets and redirects remain relative to the browser origin.
 
-HTTP serves browser pages and form submissions under /, /register, /categories, /trash, /verify and /documents/<UUID> including current and revisions/<sequence>/download. No supported REST contract, authentication exchange, event feed or My-AI adapter exists.
+HTTP serves browser pages and form submissions under /, /register, /categories, /trash, /verify and /documents/<UUID> including current and revisions/<sequence>/download. Browser routes are separate from the versioned application API. There is no event feed or My-AI adapter.
 
 The HTML Trash registry links to `/trash/<UUID>`. The review form submits
 only by POST to `/trash/<UUID>/restore`. It uses the existing human-interface
