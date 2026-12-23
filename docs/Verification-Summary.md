@@ -57,3 +57,76 @@ The user independently performed and formally accepted **DV-048 as PASSED**. All
 This brings the original plan to **45 of 45 current scenarios passed**. The two consolidated and four deferred identifiers remain excluded. The separate 51 automated method results are unchanged. The local record is `evidence/DV-048-Acceptance.md`.
 
 DV-048 does not constitute an exhaustive security audit, penetration test, runtime network analysis or production security certification. Other manual checks remain open as listed above. Power-loss recovery remains unverified and deployment approval is outstanding.
+
+## v0.3.0 development review — stages 2 and 3
+
+The controlling document is My-AI_DMS_v0.3.0_Enhancements_Design_and_Verification_Plan_v0.2.md,
+sections 4.4, 6, 8 and 9. This is a development checkpoint before WP-02.
+
+### Baseline and implementation
+
+Fast-forwarded main from 502dfe8 through 53ea4ea to the verified origin/main
+and v0.2.0 tag at c0c31543ce6de93d361e387668d171d9258afd68.
+The working tree was clean before implementation. SHA-256 checks confirmed
+the enhancement plan and both local IP-03 documents were unchanged.
+
+- DocumentLibrary now generates document and revision UUIDs under its exclusive
+  lock. IdentityConflict stops a collision before staging or publishing.
+  Reservations derive from active authority and private Trash slots, including
+  interrupted moves. No new persistent schema or migration was introduced.
+- Verification and reconstruction check identity claims across both trees.
+  Duplicate claims block registry installation even with allow_incomplete.
+  The pending map reports verified filesystem intents. A completed move into
+  Trash with a stale matching registry row is deletion_pending until reconciliation
+  or reconstruction removes the stale row. Filesystem-only verification cannot
+  detect that SQL-only difference.
+- lifecycle_state(key) returns active, missing, deleted, deletion_pending or
+  restore_pending. strict_inventory() returns UUID-ordered registration and
+  current revision pairs from one shared-lock snapshot. Both raise
+  InventoryIncomplete on inconclusive inspection, including a corrupt retained
+  document, scan failure or registry mismatch. No repair is performed.
+  Existing list_documents() retains its partial recovery behavior.
+- Restore validates cross-state ownership before resuming. Test helpers now
+  close their SQLite connections explicitly.
+
+### Verification evidence
+
+Python 3.14.4 and SQLite 3.46.1 ran against disposable libraries under data/
+using the repository fixtures. HTTP tests used loopback only. The local logs
+and snapshots under evidence/ are ignored by Git.
+
+| Check | Expected and observed | Result |
+|---|---|---|
+| Stage 2 regression | 40 core/CLI and 18 HTTP tests passed | Pass |
+| CORE-V03 | Forced active, deleted and pending collisions refused with unchanged authority and registry | Pass |
+| CORE-V04 | Mixed-state rebuild preserved reservations and revision IDs. Pending moves remained excluded and recoverable | Pass |
+| CORE-V05 | Active/Trash and Trash/Trash duplicates reported. Even explicit partial rebuild refused replacement | Pass |
+| API-V08 core | Stray entry, stale or missing registry and corrupt original caused explicit failure, including after partial rebuild | Pass |
+| Stage 3 focused | 8/8 including interrupted restore before and after move | Pass |
+| Stage 3 regression | 47/47 core/CLI including the focused cases and 18/18 HTTP | Pass |
+
+Reproduction from the repository root with a fresh evidence directory and
+DMS_PUBLIC_ORIGIN unset follows.
+
+```sh
+export PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1
+mkdir -p data evidence
+export RUN=$(mktemp -d evidence/stages23.XXXXXXXX)
+PYTHONPATH=src:tests python3 -m unittest -v test_dms.Tests -k CORE_V -k API_V08 -k restore_interrupted_metadata
+python3 tests/runner.py
+python3 tests/http_suite.py
+```
+
+Baseline logs are evidence/stage2/{core,http}. Final logs and the SHA-256
+source and fixture manifest are in evidence/stage3/. The manifest digest is
+c4fb40677ef10cdb83a3ced39cf6e954b9927cbe2fb4dda4dd4adebd16d3e1ff.
+
+### Remaining work
+
+Strict reads hash active and retained originals. Measure cost at representative
+scale. A snapshot cannot detect history lost from both authority and registry.
+Backup and upgrade verification remains outstanding. The future API must
+project public fields only, exclude internal storage paths, and classify and
+retrieve within one lock to avoid races between separate calls. HTTP API-V08,
+token enforcement, category persistence, Trash UI, deployment and user acceptance
+remain unverified. No operational library or deployment was used.

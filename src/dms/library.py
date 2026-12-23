@@ -1,5 +1,6 @@
 import fcntl
 import os
+import sqlite3
 import stat
 import tempfile
 from contextlib import contextmanager
@@ -51,6 +52,14 @@ def entries(folder):
 
 class DeletedDocument(Error):
     """The permanent reference remains retired while its record is in Trash."""
+
+
+class InventoryIncomplete(Error):
+    """The authoritative active set could not be established."""
+
+
+class IdentityConflict(Error):
+    """A generated identity is already reserved."""
 
 
 class DestinationConflict(Error):
@@ -131,8 +140,18 @@ class DocumentLibrary:
             revs.append(r)
         return d, revs
 
-    def scan(self, *, deleted=None, ignore=None):
+    def scan(self, *, deleted=None, pending=None, conflicts=None):
         valid, issues, owners = {}, [], {}
+        slots = self._slots()
+        paths = {}
+
+        def claim(key, d):
+            claimed = identity(d['document_id'])
+            if claimed != key:
+                owners.setdefault(claimed, []).append(key)
+            for uid in [key, *d.get('accepted_revision_ids', [])]:
+                owners.setdefault(identity(uid), []).append(key)
+
         def walk(path):
             try:
                 # Validate each child inside its own error boundary. Never descend
@@ -145,35 +164,115 @@ class DocumentLibrary:
                 if metadata in children:
                     d = read(metadata)
                     key = identity(d['document_id'])
-                    for uid in [key, *d.get('accepted_revision_ids', [])]:
-                        owners.setdefault(uid, []).append(key)
-                    valid[key] = self.inspect(path, d, retained=(key == ignore))
+                    claim(key, d)
+                    paths[key] = path
+                    # A restore move may precede the location metadata update.
+                    moving = pending is not None and key in slots
+                    valid[key] = self.inspect(path, d, retained=moving)
                 else:
                     for child in children:
                         walk(child)
             except (Error, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
                 issues.append(f'{path}: {exc}')
         walk(self.home)
-        for key, slot in self._slots().items():
-            if key == ignore:
+        for key, slot in slots.items():
+            active = valid.pop(key, None)
+            if deleted is None:
+                if active:
+                    issues.append(f'Unresolved deletion or restoration {key}')
                 continue
-            if key in valid:
-                valid.pop(key)
-                issues.append(f'Unresolved deletion or restoration {key}')
-            if deleted is not None:
-                try:
-                    record, pair = self._retained(key, slot)
-                    deleted[key] = pair
-                except (Error, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-                    issues.append(f'Unverified Trash entry {key}: {exc}')
+            try:
+                self._inspect_slot(key, slot, active, paths.get(key), deleted, pending, claim)
+            except (Error, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                issues.append(f'Unverified Trash entry {key}: {exc}')
         for uid, keys in owners.items():
             if len(keys) > 1:
+                if conflicts is not None:
+                    conflicts.add(uid)
                 issues.append(f'Conflicting identity {uid}')
                 for key in keys:
                     valid.pop(key, None)
         for issue in issues:
             self.log(issue)
         return valid, issues
+
+    def _inspect_slot(self, key, slot, active, path, deleted, pending, claim):
+        contents = entries(slot)
+        if 'document' in contents:
+            retained = read(slot/'document'/'document.json')
+            claim(key, retained)
+            check(path is None, f'Unresolved deletion or restoration {key}')
+            restoring = 'restore.json' in contents
+            _, pair = self._retained(key, slot, resuming=restoring)
+            if restoring:
+                self._restore_intent(slot, pair[0])
+                check(pending is not None, 'Unresolved restoration')
+                pending[key] = ('restore_pending', pair)
+            else:
+                deleted[key] = pair
+        else:
+            check(active and pending is not None, 'Unresolved deletion or restoration')
+            check(set(contents) <= {'deletion.json', 'restore.json'}, 'Unexpected Trash entries')
+            record = read(slot/'deletion.json')
+            timestamp(record['deleted_at'])
+            d = active[0]
+            original = dict(d, organizational_location=location(record['original_location']))
+            check(record['document_id'] == key and record['document_name'] == d['document_name']
+                  and record['revision_count'] == len(active[1]), 'Deletion record mismatch')
+            restoring = 'restore.json' in contents
+            target = self._restore_intent(slot, original) if restoring else original
+            check(d in (original, target) and path == self.folder(target),
+                  'Unexpected pending document')
+            pending[key] = ('restore_pending' if restoring else 'deletion_pending', active)
+
+    @staticmethod
+    def _restore_intent(slot, original):
+        target = read(slot/'restore.json')
+        validate(target)
+        check(target == dict(original, organizational_location=target['organizational_location']),
+              'Restore intent mismatch')
+        return target
+
+    def _snapshot(self, db):
+        """Caller holds the library lock. Reconcile without repairing any state."""
+        deleted, pending = {}, {}
+        active, issues = self.scan(deleted=deleted, pending=pending)
+        check(not issues, issues)
+        check(db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok', 'Registry integrity failure')
+        stored = dict(registry.inventory(db))
+        check(not db.execute('PRAGMA foreign_key_check').fetchall(), 'Registry foreign key conflict')
+        for key, pair in deleted.items():
+            # The directory move can commit before the registry transaction.
+            if key in stored:
+                pending[key] = ('deletion_pending', pair)
+        for key, (_, pair) in pending.items():
+            if key in stored:
+                check(stored.pop(key) == pair, 'Pending registry mismatch')
+        check(active == stored, 'Registry mismatch')
+        return stored, deleted, pending
+
+    def _read_snapshot(self):
+        try:
+            with self.lock(), registry.connect(self.db) as db:
+                return self._snapshot(db)
+        except (Error, OSError, sqlite3.Error, ValueError, TypeError, KeyError,
+                AttributeError, RecursionError) as exc:
+            raise InventoryIncomplete('Cannot establish complete inventory') from exc
+
+    def strict_inventory(self):
+        """Return UUID-ordered (registration, current revision) pairs or fail."""
+        active, _, _ = self._read_snapshot()
+        return [(d, revisions[d['current_revision'] - 1]) for d, revisions in active.values()]
+
+    def lifecycle_state(self, key):
+        """Classify a verified UUID. Inconclusive inspection raises InventoryIncomplete."""
+        key = identity(key)
+        active, deleted, pending = self._read_snapshot()
+        if key in pending:
+            return pending[key][0]
+        if key in deleted:
+            return 'deleted'
+        return 'active' if key in active else 'missing'
 
     def checked(self, db, partial=False):
         valid, issues = self.scan()
@@ -260,7 +359,7 @@ class DocumentLibrary:
         return target
 
     def register(self, source, name, location, purpose, associations=(), note=None):
-        d = dict(document_id=str(uuid4()), document_name=name, purpose=purpose,
+        d = dict(document_name=name, purpose=purpose,
                  organizational_location=location, organizational_associations=list(associations),
                  registered_at=now(), current_revision=1, accepted_revision_ids=[])
         return self._submit(source, note, d, None)
@@ -271,13 +370,29 @@ class DocumentLibrary:
     def _submit(self, source, note, d, key):
         with self.lock(True), registry.connect(self.db) as db:
             new = d is not None
-            self.checked(db)
-            if not new:
+            active, deleted, pending = self._snapshot(db)
+            reserved = set(active) | set(deleted) | set(pending)
+            for records in (active, deleted):
+                for doc, _ in records.values():
+                    reserved.update(doc['accepted_revision_ids'])
+            for _, (doc, _) in pending.values():
+                reserved.update(doc['accepted_revision_ids'])
+
+            def allocate():
+                uid = str(uuid4())
+                if uid in reserved:
+                    raise IdentityConflict(f'Identity already reserved {uid}')
+                reserved.add(uid)
+                return uid
+
+            if new:
+                d['document_id'] = allocate()
+            else:
                 d, _ = self._get(db, key)
             check(isinstance(note, (str, type(None))), 'Invalid note')
             source = Path(source)
             check(source.is_file(), 'Invalid source')
-            rid = str(uuid4())
+            rid = allocate()
             d['accepted_revision_ids'].append(rid)
             n = d['current_revision'] = len(d['accepted_revision_ids'])
             target = self.destination(d) if new else self.folder(d)
@@ -350,12 +465,15 @@ class DocumentLibrary:
     def verify(self):
         """Check authoritative files without opening or creating a registry."""
         with self.lock():
-            valid, issues = self.scan(deleted={})
-            return dict(verified=len(valid), issues=issues)
+            pending = {}
+            valid, issues = self.scan(deleted={}, pending=pending)
+            return dict(verified=len(valid), issues=issues,
+                        pending={key: state for key, (state, _) in pending.items()})
 
     def rebuild_registry(self, allow_incomplete=False):
         with self.lock(True):
-            valid, issues = self.scan(deleted={})
+            conflicts, pending = set(), {}
+            valid, issues = self.scan(deleted={}, pending=pending, conflicts=conflicts)
             candidate = self.state/f'candidate-{uuid4()}.sqlite3'
             with registry.connect(candidate, True) as db:
                 for pair in valid.values():
@@ -366,8 +484,9 @@ class DocumentLibrary:
                       and dict(registry.inventory(db)) == valid, 'Candidate validation failed')
             sync(candidate)
             sync(self.state)
-            result = dict(issues=issues, verified=len(valid), installed=False, candidate=str(candidate))
-            if issues and allow_incomplete is not True:
+            result = dict(issues=issues, verified=len(valid), installed=False, candidate=str(candidate),
+                          pending={key: state for key, (state, _) in pending.items()})
+            if conflicts or (issues and allow_incomplete is not True):
                 return result
             if any(self.state.glob('registry.sqlite3-*')):
                 raise Error(f'Resolve SQLite sidecars before replacement, validated {candidate}')
@@ -460,12 +579,12 @@ class DocumentLibrary:
         with self.lock(True), registry.connect(self.db) as db:
             slot = self._slots().get(key)
             check(slot is not None, 'No matching Trash record')
-            active, issues = self.scan(ignore=key)
-            check(not issues, issues)
+            # Validate all claims before allowing this slot to move or resume.
+            _, deleted, pending = self._snapshot(db)
+            pair = deleted[key] if key in deleted else pending[key][1]
+            d = pair[0]
             contents = entries(slot)
             if 'document' in contents:
-                check(key not in active, 'Identity already exists in active library')
-                record, (d, revisions) = self._retained(key, slot, resuming='restore.json' in contents)
                 if location is not None:
                     d['organizational_location'] = location
                 if 'restore.json' in contents:
@@ -482,9 +601,6 @@ class DocumentLibrary:
                 check(record['document_id'] == key, 'Wrong deletion identity')
                 if 'restore.json' in contents:
                     d = read(slot/'restore.json')
-                else:
-                    check(key in active, 'Missing preserved document')
-                    d = active[key][0]
                 validate(d)
                 check(d['document_id'] == key and (location is None or location == d['organizational_location']),
                       'Review the recorded recovery destination')

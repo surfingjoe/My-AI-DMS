@@ -102,7 +102,7 @@ class Browser(unittest.TestCase):
         self.assertEqual(after,dict(before,document_name='Revised title'))
         folder = self.lib.home/'Projects/Revised title'
         self.assertEqual(json.loads((folder/'document.json').read_text()),after)
-        with sqlite3.connect(self.lib.db) as db:
+        with closing(sqlite3.connect(self.lib.db)) as db:
             self.assertEqual(db.execute('SELECT document_name FROM documents WHERE document_id=?',(key,)).fetchone(),('Revised title',))
         for old,new in zip(revisions,updated,strict=True):
             self.assertEqual(old,dict(new,storage_path=old['storage_path']))

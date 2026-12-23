@@ -2,6 +2,7 @@ import errno
 import hashlib
 import json
 import os
+from contextlib import closing
 from pathlib import Path
 import resource
 import shutil
@@ -25,7 +26,7 @@ evidence = Path(os.environ['RUN']) if 'RUN' in os.environ else None
 
 
 def dump(lib):
-    with sqlite3.connect(lib.db) as db:
+    with closing(sqlite3.connect(lib.db)) as db:
         return {t:db.execute('SELECT * FROM '+t+' ORDER BY 1,2').fetchall()
                 for t in ('documents','revisions','document_associations')}
 
@@ -74,7 +75,7 @@ class Tests(unittest.TestCase):
         self.l.submit_revision(self.k,files[2])
 
     def sql(self, statement):
-        with sqlite3.connect(self.l.db) as db:
+        with closing(sqlite3.connect(self.l.db)) as db, db:
             db.execute(statement)
 
     def test_DV001_003_018_019(self):
@@ -620,5 +621,127 @@ class Tests(unittest.TestCase):
             self.l.restore_document(self.k,confirm=True,location='Recovered')
         with self.assertRaises(library.DeletedDocument):
             self.l.retrieve(self.k)
+        self.assertEqual(self.l.lifecycle_state(self.k), 'restore_pending')
+        self.assertEqual(self.l.strict_inventory(), [])
+        self.assert_reserved(self.k)
         self.l.restore_document(self.k,confirm=True,location='Recovered')
+        self.assertEqual(self.l.lifecycle_state(self.k), 'active')
         self.compare(0,self.l.retrieve(self.k))
+
+    def interrupt_delete(self, before_move):
+        publish = library.publish
+
+        def stop(source, target):
+            if source == self.path:
+                raise OSError('interrupted before move')
+            publish(source, target)
+
+        failure = (patch.object(library, 'publish', stop) if before_move else
+                   patch.object(registry, 'remove', side_effect=OSError('before SQL commit')))
+        with failure, self.assertRaises(OSError):
+            self.l.delete_document(self.k, confirm=True)
+
+    def assert_reserved(self, uid):
+        before = tree(self.l.home), tree(self.l.trash), dump(self.l)
+        with patch.object(library, 'uuid4', return_value=uid), self.assertRaises(library.IdentityConflict):
+            self.l.register(files[3], 'Collision', loc, 'Verify')
+        self.assertEqual(before, (tree(self.l.home), tree(self.l.trash), dump(self.l)))
+
+    def test_CORE_V03_collisions(self):
+        self.assert_reserved(self.k)
+        self.interrupt_delete(before_move=False)
+        self.assertEqual(self.l.lifecycle_state(self.k), 'deletion_pending')
+        self.assertEqual(self.l.strict_inventory(), [])
+        self.assert_reserved(self.k)
+        self.assertTrue(self.l.reconcile(True)['repaired'])
+        self.assertEqual(self.l.lifecycle_state(self.k), 'deleted')
+        self.assert_reserved(self.k)
+        self.assert_reserved(self.d['accepted_revision_ids'][0])
+
+    def test_CORE_V04_reconstruction(self):
+        other = self.l.register(files[3], 'Other', loc, 'Keep')
+        retired = self.l.register(files[4], 'Retired', loc, 'Keep')
+        self.l.delete_document(retired['document_id'], confirm=True)
+        self.interrupt_delete(before_move=True)
+        self.assert_reserved(self.k)
+        self.l.db.unlink()
+        self.assertEqual(self.l.verify()['pending'], {self.k: 'deletion_pending'})
+        rebuilt = self.l.rebuild_registry()
+        self.assertTrue(rebuilt['installed'])
+        self.assertEqual(rebuilt['pending'], {self.k: 'deletion_pending'})
+        self.assertEqual(self.l.lifecycle_state(self.k), 'deletion_pending')
+        self.assertEqual(self.l.lifecycle_state(retired['document_id']), 'deleted')
+        self.assertEqual(self.l.lifecycle_state(other['document_id']), 'active')
+        self.assertEqual(self.l.lifecycle_state(str(library.uuid4())), 'missing')
+        self.assertEqual([d for d, _ in self.l.strict_inventory()], [other])
+        for doc in (self.d, retired, other):
+            self.assert_reserved(doc['document_id'])
+        for doc in (self.d, retired):
+            self.assertEqual(self.l.restore_document(doc['document_id'], confirm=True), doc)
+        self.assertEqual(len(self.l.strict_inventory()), 3)
+
+    def test_CORE_V05_duplicate_across_states(self):
+        self.l.delete_document(self.k, confirm=True)
+        shutil.copytree(self.l.trash/self.k/'document', self.path)
+        before = tree(self.l.home), tree(self.l.trash), self.l.db.read_bytes()
+        self.assertIn('Conflicting identity '+self.k, str(self.l.verify()['issues']))
+        for allow in (False, True):
+            result = self.l.rebuild_registry(allow_incomplete=allow)
+            self.assertFalse(result['installed'])
+            self.assertIn('Conflicting identity '+self.k, str(result['issues']))
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+        with self.assertRaises(Error):
+            self.l.restore_document(self.k, confirm=True)
+        self.assertEqual(before, (tree(self.l.home), tree(self.l.trash), self.l.db.read_bytes()))
+
+    def test_API_V08_strict_inventory(self):
+        self.history()
+        d, current = self.l.strict_inventory()[0]
+        self.assertEqual(current['revision_id'], d['accepted_revision_ids'][2])
+        stray = self.l.home/'unexpected'
+        stray.write_text('unreadable inventory entry')
+        self.assertEqual(self.l.list_documents(), [d])
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+        stray.unlink()
+        self.sql("UPDATE documents SET purpose='stale'")
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+        self.l.db.unlink()
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+        self.assertFalse(self.l.db.exists())
+
+    def test_API_V08_corrupt_original(self):
+        self.l.register(files[3], 'Healthy', loc, 'Keep')
+        self.orig.write_bytes(b'corrupt')
+        self.assertTrue(self.l.rebuild_registry(allow_incomplete=True)['installed'])
+        self.assertEqual(len(self.l.list_documents()), 1)
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.strict_inventory()
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.lifecycle_state(self.k)
+
+    def test_CORE_V04_restore_intent(self):
+        self.l.delete_document(self.k, confirm=True)
+        with patch.object(library, 'publish', side_effect=OSError('before restore move')), \
+                self.assertRaises(OSError):
+            self.l.restore_document(self.k, confirm=True)
+        self.assertTrue(self.l.rebuild_registry()['installed'])
+        self.assertEqual(self.l.lifecycle_state(self.k), 'restore_pending')
+        self.assert_reserved(self.k)
+        self.assertEqual(self.l.strict_inventory(), [])
+        self.assertEqual(self.l.restore_document(self.k, confirm=True), self.d)
+        self.assertEqual(self.l.strict_inventory()[0][0], self.d)
+
+    def test_CORE_V05_conflicting_trash(self):
+        self.l.delete_document(self.k, confirm=True)
+        duplicate = self.l.trash/str(library.uuid4())
+        shutil.copytree(self.l.trash/self.k, duplicate)
+        before = tree(self.l.trash)
+        self.assertIn('Conflicting identity '+self.k, str(self.l.verify()['issues']))
+        self.assertFalse(self.l.rebuild_registry(allow_incomplete=True)['installed'])
+        with self.assertRaises(library.InventoryIncomplete):
+            self.l.lifecycle_state(self.k)
+        self.assertEqual(tree(self.l.trash), before)
