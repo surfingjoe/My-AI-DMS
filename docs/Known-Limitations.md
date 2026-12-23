@@ -8,8 +8,8 @@
 * The v1 API is read-only and returns one full inventory. Each protected read
   checks the token store and verifies the library, including retained material.
   An unrelated integrity problem can block classification. The server buffers
-  responses, including complete originals. Representative-scale performance
-  and capacity remain unverified. Consumers must recognize transport failures
+  responses, including complete originals. The [fixture timings](Verification-Summary.md#fixture-performance)
+  cover one modest collection. Production capacity remains unverified. Consumers must recognize transport failures
   independently of DMS errors. No snapshot spans multiple HTTP requests.
 * The application trusts the dedicated loopback proxy and host boundary.
   Production network policy, TLS trust and actual consumer connectivity require

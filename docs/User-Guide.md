@@ -71,7 +71,7 @@ dms_local unclassify "$key"
 
 ### Compatibility and recovery
 
-Before any upgrade, preserve a consistent backup of the entire library root.
+Follow the [upgrade procedure](Installation.md#upgrade-from-v020) and preserve a consistent backup of the entire library root.
 Legacy registrations remain unclassified until assigned. New libraries start
 with a catalog. On a v0.2.0 library, the first category assignment or catalog
 change creates `Categories/catalog.json` and upgrades the derived registry to

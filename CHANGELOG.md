@@ -1,6 +1,31 @@
 # Change history
 
-## Unreleased
+## v0.3.0 — 2026-12-22
+
+Pre-release verification passed all 101 regression tests and the separate
+browser, isolated HTTPS, upgrade and recovery checks. The user accepted
+the interactive evaluation (UI-V09). [Operational checks](docs/Verification-Summary.md#section-8-disposition)
+remain open for the installed release, proxy, local assets and authorized
+client connectivity. See [known limitations](docs/Known-Limitations.md)
+for capacity and recovery constraints. Permanent deletion and API writes
+remain deferred.
+
+* Added the [read-only HTTPS API v1](docs/Programmatic-API.md) for complete
+  active inventory, UUID lookup, revision history and checksum-verifiable
+  downloads. Added application tokens and local administration. Inventory
+  failures now have explicit API errors. The API contract has its own version.
+* Added stable category identities, category management and assignment.
+  Legacy registrations display as Unclassified. The first catalog change
+  or category assignment upgrades the derived registry from schema 1 to 2.
+* Reserved identities across active, deleted and interrupted states. Added
+  browser Trash inspection and confirmed restoration with original history.
+* Added locally bundled Tabulator 6.7.1 and its MIT license. Active and Trash
+  registries support paging, sorting, resizing and narrow layouts.
+* Review the [upgrade and rollback procedure](docs/Installation.md#upgrade-from-v020)
+  before installation. Preserve all hidden state, authority and Trash.
+  API access requires separate proxy routing and credential provisioning.
+
+## v0.2.0
 
 The loopback Host check rejected requests forwarded with the authorized HTTPS site's hostname. The web interface now accepts one optional `DMS_PUBLIC_ORIGIN` for a separately authenticated reverse proxy. Invalid settings prevent startup. Leaving it unset preserves direct local HTTP access. The listener, form protections, storage, CLI, Python API and dependencies are unchanged.
 

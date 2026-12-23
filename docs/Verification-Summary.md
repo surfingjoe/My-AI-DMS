@@ -1,8 +1,124 @@
 # Verification summary
 
+## WP-05 pre-release verification
+
+**WP-05 pre-release results accepted. Operational acceptance remains open.** Tested
+`80b29cf5adf2f49f965657f7f868a1522b804335` against the tagged v0.2.0
+baseline on 2026-12-22 Pacific time. Only documentation changed after the
+tested commit. The v0.3.0 release retains API v1.
+Git identifies this build. No new embedded version field was introduced.
+
+### Integrated regression
+
+CPython 3.14.4 and SQLite 3.46.1 ran the WP-01 suite commands with fresh
+local evidence under `evidence/wp05/`. All 101 methods passed with zero
+failures, errors or skips. Core and CLI passed 60 in 24.275 s, browser
+HTTP and proxy compatibility passed 21 and 8 together in 10.226 s, and
+API passed 12 in 3.611 s. Source and test manifest SHA-256 was
+`5a6d061fa4092d7a705e00dab096a4a5542f9492e9e765a82a274b28fca6ca01`.
+
+Two additional runs passed. Chromium 158.0.8127.0 exercised the WP-04
+browser suite on populated and empty fixtures, including offline assets,
+narrow layouts, restore, fallback and request monitoring. The WP-01
+isolated Apache harness used temporary loopback ports, a private test
+certificate and disposable credentials. Syntax, untrusted CA rejection,
+Basic and bearer separation, denied writes, revocation, log checks and
+the curl and Python examples passed. See local core, http, api, browser.log,
+PNG captures and https logs. UI-V09 is the user's separate WP-04 acceptance.
+
+### Section 8 disposition
+
+The following supersedes earlier checkpoint status for the 49 current
+checks. Detailed scenarios appear in the work package tables below.
+
+| Checks | Result | Evidence or remaining action |
+|---|---|---|
+| CAT-V01–05 | Pass | Legacy read, assignment, management, history and reconstruction |
+| CORE-V01–07 | Pass | Catalog, identity conflicts, pending state, rebuild, original restoration and credential lifecycle |
+| TR-V01–06 | Pass | Trash round trip, corruption, conflict, retry and request protection at the application boundary |
+| UI-V01–08 | Pass | Browser, HTTP and independent API regression including category controls and referenced removal denial |
+| UI-V09 | Pass | User accepted the interactive fixture evaluation |
+| API-V01–12, API-V14–16 | Pass | Inventory, identity, history, bytes, errors, lifecycle, read-only grants, credential isolation and existing interfaces |
+| DEP-V01 | Pass on fixtures | Verified backup, independent recovery, migration and reconstructed acquisition. Operational use of the procedure awaits review |
+| DEP-V02 | Pass | Integrated regression plus local HTTPS and browser runs |
+| DEP-V04 | Partial | Isolated HTTPS and application checks passed. Confirm actual proxy, TLS, network restrictions, route isolation and forms |
+| DEP-V05 | Partial | Local assets, hashes and browser traffic passed. Repeat on installed site with external access blocked |
+| DEP-V03 | Outstanding | Match running deployment, runtime and assets to approved release |
+| API-V13, DEP-V06 | Outstanding | From the intended Local-RAG runtime demonstrate trusted HTTPS, denial paths and independent read-only acquisition |
+
+44 passed, two partial, three outstanding and no current failures or
+deferrals. Earlier DV and HV deferrals and individual historical UE findings
+remain historical evidence. UI-V09 records overall acceptance without a
+separate verdict on each older scenario. Permanent purge, API writes and
+Trash API access remain outside this release. No production security,
+power-loss, cross-browser, assistive technology or capacity certification
+is implied. Keep downstream integration on hold pending deployed checks.
+
+### Controlled upgrade and independent recovery
+
+A Git archive of v0.2.0 at `c0c31543ce6de93d361e387668d171d9258afd68`
+supplied the old implementation. It created 50 documents across four
+locations, two associations and two distinct 128 KiB versions per document,
+with revision notes. Ten documents were moved to Trash. Verify and
+reconcile agreed on 40 active documents. A quiescent whole-root backup
+and two independent copies matched all 532 entries by relative path,
+type, owner, group, mode and file SHA-256. These were separate directories
+on the test host. Independent media failure was outside the exercise.
+
+* Recovery used the old code and the recovery copy. All ten retained
+  documents were restored. All 50 registrations and histories matched,
+  all 100 revision exports matched SHA-256, and reconciliation was clean.
+  A second copy exercise ran the [runbook](Installation.md#upgrade-from-v020)
+  shell blocks with the same system Python in place of a venv interpreter.
+* The new code read the upgrade copy as schema 1. Active registrations and
+  retained metadata matched. Creating Migration review materialized schema
+  2. Assigning one record preserved its revisions. Restoring one retained
+  record gave 41 active and nine retained. Detaching SQLite and rebuilding
+  preserved identity, associations, timestamps, notes, category and bytes.
+  Registry HTML showed 40 active and nine retained Unclassified entries.
+* A temporary active-read credential obtained the complete expected UUID
+  set and all 41 detail records from the loopback backend configured for a
+  test origin. Both revisions of every active document matched their
+  original size and digest, including the restored pair. The credential
+  was revoked. Final verify and reconcile had no pending work or differences.
+
+Local evidence includes control.py, seed, expected.json, pre.json,
+recovery.log, upgrade.log, after.json, runbook.sh and runbook.log. The
+pre-upgrade manifest SHA-256 is
+`3969882fd5826e7d0d5f6d02dd81b36f9912968c936b7d7b67c7436e836fd231`.
+
+### Fixture performance
+
+The migrated collection held 100 originals totaling 12.5 MiB, including
+10.25 MiB active. Times in milliseconds are five sequential samples after
+one warm-up per operation. Browser navigation at 1440 × 980 waited for
+25 active or nine Trash rows and two animation frames. HTML timings are
+separate backend measurements. API timings include transfer over loopback
+without Apache, TLS or consumer parsing. CPU measures the combined Python
+server and client process, excluding Chromium. RSS is a cumulative process
+high-water mark, so differences cannot be attributed to one operation.
+
+| Operation | Median elapsed | Range | Median CPU | Response bytes |
+|---|---:|---:|---:|---:|
+| Active browser | 783 | 744–811 | — | — |
+| Trash browser | 667 | 659–684 | — | — |
+| Active HTML | 295 | 256–328 | 295 | 12,410 |
+| Trash HTML | 372 | 366–373 | 373 | 3,734 |
+| Complete inventory | 368 | 361–399 | 369 | 20,460 |
+| UUID detail | 370 | 362–372 | 370 | 1,298 |
+| First revision | 365 | 363–375 | 366 | 131,072 |
+| Registry reconstruction | 344 | 294–382 | 333 | — |
+
+Python peak RSS reached 34,716 KiB through timed API reads and 48,924 KiB
+by the rebuild phase after full acquisition. See measure.py, ui.cjs, perf
+and perf.err locally. Full verification on reads makes individual requests
+costly even for small responses. Browser pagination still transfers the
+full matching HTML. These observations cover a single modest fixture,
+with no concurrency or cold-cache guarantee. No optimization was applied.
+
 ## HTTPS-01 working tree · 2026-12-21 UTC
 
-On CPython 3.14.4 and SQLite 3.46.1, `sh tests/run.sh` passed 40 methods in 13.781 seconds and `sh tests/run_http.sh` passed 18 in 5.837 seconds. All 58 passed with zero failures, errors or skips. The HTTP total includes 11 prior methods and seven new methods. Leave DMS_PUBLIC_ORIGIN unset when running the baseline. See the [change record](My-AI_DMS_HTTPS_Compatibility_Change.md#7-implementation-and-verification-record) for coverage, the sandbox retry and pending deployment checks.
+On CPython 3.14.4 and SQLite 3.46.1, `sh tests/run.sh` passed 40 methods in 13.781 seconds and `sh tests/run_http.sh` passed 18 in 5.837 seconds. All 58 passed with zero failures, errors or skips. The HTTP total includes 11 prior methods and seven new methods. Leave DMS_PUBLIC_ORIGIN unset when running the baseline. This historical result predates the API. See the current [proxy instructions](Installation.md#apache-routing-for-v1).
 
 ## Baseline · 2026-12-18 UTC
 
@@ -33,7 +149,7 @@ ln -s "$PWD/.venv" "$work/.venv"
 )
 ```
 
-Check each log independently. tests/runner.py discovers test_dms.py with Python socket auditing. HTTP tests in http_suite.py require their own runner. Both create temporary libraries under the copy's data directory. Do not run the interactive seeder against an existing library.
+Check each log independently. tests/runner.py discovers test_dms.py and test_tokens.py with Python socket auditing. HTTP tests in http_suite.py require their own runner. Both create temporary libraries under the copy's data directory. Do not run the interactive seeder against an existing library.
 
 ## Evidence and scope
 

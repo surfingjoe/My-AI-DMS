@@ -1,13 +1,13 @@
 # DMS programmatic HTTPS API v1
 
-Consumer contract for the v0.3.0 development build. The contract version is
+Consumer contract for DMS v0.3.0. The contract version is
 `v1`, independent of DMS release numbers. Use only these endpoints. No HTML,
 shared storage, database access, browser login, or AI runtime is required.
 
 ## Connection and permissions
 
 Obtain an approved HTTPS origin, the issuing CA and an application-specific
-opaque token from the DMS administrator. The expected site is
+opaque token from the DMS administrator. The planned deployment origin is
 `https://my-ai.test:8675`. Confirm the actual origin, DNS or local host mapping,
 network access and CA trust **from the consuming runtime**. Verify both the
 certificate chain and the hostname on every request. Do not follow redirects,

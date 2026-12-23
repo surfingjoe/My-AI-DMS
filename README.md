@@ -1,10 +1,15 @@
 # My-AI Document Management System
 
-Development checkout · single-user DMS with read-only application access
+v0.3.0 · single-user DMS with read-only application access
 
 DMS keeps submitted files and their revision history in ordinary directories. JSON describes each registration and accepted submission. SQLite indexes the active library and can be reconstructed. A document UUID survives renaming, relocation and controlled restoration.
 
-The CLI, Python library, browser UI and [versioned read-only API](docs/Programmatic-API.md) share the DMS core. Use disposable synthetic data for evaluation. The [verification summary](docs/Verification-Summary.md) separates automated results from outstanding independent checks. This baseline carries no deployment approval.
+The CLI, Python library, browser UI and [versioned read-only API](docs/Programmatic-API.md) share the DMS core. Use disposable synthetic data for evaluation. The [verification summary](docs/Verification-Summary.md) separates automated results from outstanding independent checks. Operational deployment and consumer verification remain outstanding.
+
+Upgrading from v0.2.0? Start with the [controlled upgrade procedure](docs/Installation.md#upgrade-from-v020).
+Keep the full backup. First category use can change the registry format.
+See the [pre-release results](docs/Verification-Summary.md#wp-05-pre-release-verification)
+for the tested revision and open deployment checks.
 
 ## Try a fresh library
 
