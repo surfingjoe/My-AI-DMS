@@ -886,3 +886,81 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.l.list_categories()[category]['name'], 'Published')
         self.assertEqual(tree(self.l.home), before)
         self.assertEqual(self.l.get_document(self.k)['category_id'], category)
+
+    def test_CORE_V06_trash_round_trip(self):
+        category = self.l.create_category('Team')
+        self.l.update_metadata(self.k, category_id=category)
+        self.history()
+        registration, revisions = self.l.document_history(self.k)
+        original = tree(self.path)
+        deletion = self.l.delete_document(self.k, confirm=True)
+        self.l.set_category_active(category, False)
+        report = self.l.trash_inventory()
+        self.assertFalse(report['blocked'])
+        item = report['entries'][self.k]
+        self.assertEqual(item['state'], 'deleted')
+        self.assertEqual(item['document'], registration)
+        self.assertEqual(item['category'], dict(name='Team', active=False))
+        self.assertEqual(item['deleted_at'], deletion['deleted_at'])
+        self.assertEqual(item['revisions'], [{k:v for k,v in r.items() if k != 'storage_path'}
+                                             for r in revisions])
+        self.assertEqual(self.l.strict_inventory(), [])
+        self.l.restore_document(self.k, confirm=True, expected=item)
+        self.assertEqual(tree(self.path), original)
+        self.assertEqual(self.l.document_history(self.k), (registration, revisions))
+        self.assertEqual(self.l.strict_inventory(), [(registration, revisions[-1])])
+        self.assertFalse(self.l.trash_inventory()['entries'])
+
+    def test_TR_V03_pending_delete(self):
+        self.interrupt_delete(before_move=False)
+        item = self.l.trash_inventory()['entries'][self.k]
+        self.assertEqual(item['state'], 'deletion_pending')
+        with self.assertRaises(Error):
+            self.l.restore_document(self.k, confirm=True, expected=item)
+        self.assertEqual(self.l.list_documents(), [])
+        self.assertTrue(self.l.reconcile(True)['repaired'])
+        self.assertEqual(self.l.trash_inventory()['entries'][self.k]['state'], 'deleted')
+
+    def test_TR_V04_conflict_and_changed_review(self):
+        category = self.l.create_category('Work')
+        self.l.update_metadata(self.k, category_id=category)
+        self.l.delete_document(self.k, confirm=True)
+        slot = self.l.trash/self.k
+        item = self.l.trash_inventory()['entries'][self.k]
+        self.l.rename_category(category, 'New label')
+        with self.assertRaisesRegex(Error, 'changed'):
+            self.l.restore_document(self.k, confirm=True, expected=item)
+        shutil.copytree(slot/'document', self.path)
+        before = tree(self.l.home), tree(slot), dump(self.l)
+        report = self.l.trash_inventory()
+        self.assertTrue(report['blocked'])
+        self.assertEqual(report['entries'][self.k]['state'], 'integrity_error')
+        with self.assertRaises(Error):
+            self.l.restore_document(self.k, confirm=True)
+        self.assertEqual(before, (tree(self.l.home), tree(slot), dump(self.l)))
+
+    def test_TR_V05_interrupted_after_commit(self):
+        self.history()
+        before = self.l.document_history(self.k)
+        self.l.delete_document(self.k, confirm=True)
+        slot = self.l.trash/self.k
+        publish = library.publish
+
+        def stop(source, target):
+            if source == slot:
+                raise OSError('stop before slot archival')
+            publish(source, target)
+
+        with patch.object(library, 'publish', stop), self.assertRaises(OSError):
+            self.l.restore_document(self.k, confirm=True)
+        self.l = DocumentLibrary(self.l.root)
+        self.assertIn(self.k, str(dump(self.l)))
+        self.assertEqual(self.l.strict_inventory(), [])
+        self.assertEqual(self.l.list_documents(), [])
+        with self.assertRaises(library.DeletedDocument):
+            self.l.retrieve(self.k)
+        item = self.l.trash_inventory()['entries'][self.k]
+        self.assertEqual(item['state'], 'restore_pending')
+        self.l.restore_document(self.k, confirm=True, expected=item)
+        self.assertEqual(self.l.document_history(self.k), before)
+        self.assertEqual(len(self.l.strict_inventory()), 1)

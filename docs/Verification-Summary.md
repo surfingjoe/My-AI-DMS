@@ -172,3 +172,48 @@ The registry filtering portion of CAT-03 is complete. The API representation
 remains deferred to WP-01 implementation. Interactive acceptance, visual layout,
 representative-scale performance, controlled backup and upgrade validation,
 and deployed access remain open. No operational library was used.
+
+## WP-03 development review — Trash and restoration
+
+Tested the WP-03 working tree over the accepted WP-02 commit
+`a3353d001dd66d319fae1cc0e1a8814e3a2037d3`. The implementation adds a
+[Trash inspection and restore workflow](User-Guide.md#restore-from-the-browser)
+and [changes the order of SQL commit and slot archival](Architecture.md#wp-03-recovery-boundary).
+No schema upgrade is required by WP-03.
+
+Python 3.14.4 and SQLite 3.46.1 ran with disposable private libraries under
+data/ and repository fixtures. The HTTP listener used temporary IPv4 loopback
+ports. The full suites passed 58/58 core and CLI cases, 19/19 HTTP interface
+cases and 8/8 public-origin/reverse-proxy compatibility cases (85/85 total).
+All 16 focused core cases are included in the full run.
+
+| Plan checks | Expected and observed | Disposition |
+|---|---|---|
+| TR-V01 | Browser deletion removed the active entry and blocked direct access. Trash showed the same UUID, purpose, associations, category, original location, deletion time and revision history. | Pass |
+| TR-V02, CORE-V06 | Confirmed restoration returned to the original UUID. Registration, category including inactive status, revision UUIDs, notes, timestamps, bytes and checksums matched. Active and strict inventories contained one restored registration. | Pass |
+| TR-V03 | A stale SQL row produced deletion pending. Malformed deletion JSON produced an integrity warning. Both withheld browser restoration. Local reconciliation resolved the completed move. | Pass |
+| TR-V04 | Duplicate identity, corrupted original, occupied destination and unsafe alternate path were refused. A free alternate location worked and left the replacement intact. | Pass |
+| TR-V05 | Interruptions before and after the directory move, during metadata or registry work and after SQL commit left a retryable reservation. A reviewed retry used the recorded destination and produced a single active identity. | Pass |
+| TR-V06 | Wrong Host, Origin or token, missing confirmation, forged or stale proof and another document's confirmation were denied. A valid public-origin form succeeded. | Pass at the application boundary |
+| CORE-V03–V05 | Collision refusal, reconstruction across lifecycle states and duplicate detection still passed. | Pass |
+
+An additional automated Mechanize 0.4.10 browser run registered a classified
+document, submitted a second revision, deleted it through the form, inspected
+Trash and restored it through the checkbox and submit button. It confirmed
+unchanged history and inventory membership. Interactive user evaluation,
+visual layout and accessibility acceptance remain open. The proxy tests
+simulate public Host and Origin at the backend. Actual Apache authentication,
+TLS and deployment verification remain separate.
+
+For reproduction, use the stages 2 and 3 setup and full suite commands above.
+The focused command was
+`PYTHONPATH=src:tests python3 -m unittest -v test_dms.Tests -k TR_V -k CORE_V0 -k restore -k deletion_intent`.
+Local ignored evidence in evidence/wp03/ includes focused, core, http,
+browser.py, browser.log, network audit, fixture snapshots and manifest.
+The source, asset, fixture and browser harness manifest SHA-256 is
+`4b21e8d5923a68fb38817f4b2ae43c47d88240c8a52af41661f4af336ecf0334`.
+
+Trash inspection hashes the active and retained originals. Representative
+performance, power-loss recovery and deployed authorization remain unverified.
+The programmatic inventory check in this stage used the strict core operation.
+HTTP API behavior remains deferred.

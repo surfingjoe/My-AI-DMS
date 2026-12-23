@@ -323,6 +323,131 @@ class Browser(unittest.TestCase):
         self.assertNotIn(unused, self.lib.list_categories())
 
 
+    def proof(self, path):
+        return re.search(b'name="proof" value="([^"]+)"', self.request(path))[1].decode()
+
+    def test_TR_V01_V02_inspect_restore(self):
+        self.assertIn(b'href="/trash"', self.request('/'))
+        self.assertIn(b'Trash is empty', self.request('/trash'))
+        category = self.lib.create_category('Records & notes')
+        path = self.register(existing='Projects', category_id=category)
+        self.post(path+'/revise', file=('next.txt', b'Next'), note='Review <this>')
+        key = path.split('/')[-1]
+        before = self.lib.document_history(key)
+        self.post(path+'/delete', proof=self.proof(path+'/delete'), confirm='delete')
+        self.assertNotIn(key.encode(), self.request('/'))
+        self.assertIn(key.encode(), self.request('/trash'))
+        self.assertIn(b'Recoverable', self.request('/trash'))
+        self.request(path+'/revisions/1/download', 410)
+        review = '/trash/'+key
+        page = self.request(review)
+        for value in (key, 'Context', 'Research', 'Project: Alpha', 'Records &amp; notes',
+                      'Projects', 'Review &lt;this&gt;', 'Deletion recorded', before[0]['registered_at']):
+            self.assertIn(value.encode(), page)
+        for r in before[1]:
+            for field in ('revision_id', 'sha256', 'submitted_at', 'original_filename'):
+                self.assertIn(r[field].encode(), page)
+        self.assertNotIn(b'/download', page)
+        self.assertNotIn(str(self.root).encode(), page)
+        self.post(review+'/restore', proof=self.proof(review), confirm='restore')
+        restored = self.headers['Location']
+        self.assertTrue(restored.startswith(path+'?'))
+        self.assertIn(b'all revisions restored', self.request(restored))
+        self.assertIn(path.encode(), self.request('/'))
+        self.assertNotIn(key.encode(), self.request('/trash'))
+        self.request(review, 404)
+        self.assertEqual(before, self.lib.document_history(key))
+        self.assertEqual(self.request(path+'/revisions/1/download'), files[0].read_bytes())
+        self.assertEqual(self.request(path+'/revisions/2/download'), b'Next')
+
+    def test_TR_V03_incomplete_deletion(self):
+        key = self.register().split('/')[-1]
+        from dms import registry
+        with patch.object(registry, 'remove', side_effect=OSError('interruption')), self.assertRaises(OSError):
+            self.lib.delete_document(key, confirm=True)
+        review = '/trash/'+key
+        self.assertIn(b'Deletion pending', self.request('/trash'))
+        self.assertNotIn(b'name="proof"', self.request(review))
+        self.post(review+'/restore', 409, confirm='restore', proof='invalid')
+        self.assertNotIn(key.encode(), self.request('/'))
+        self.assertEqual(self.lib.lifecycle_state(key), 'deletion_pending')
+
+    def test_TR_V04_damage_and_destination(self):
+        key = self.register().split('/')[-1]
+        self.lib.delete_document(key, confirm=True)
+        review = '/trash/'+key
+        proof = self.proof(review)
+        replacement = self.register(3)
+        self.post(review+'/restore', 409, proof=proof, confirm='restore')
+        self.assertEqual(self.request(replacement+'/revisions/1/download'), files[3].read_bytes())
+        original = self.lib.trash/key/'document/0001/original'/files[0].name
+        original.write_bytes(b'bad')
+        self.assertIn(b'Integrity problem', self.request('/trash'))
+        self.assertNotIn(b'name="proof"', self.request(review))
+        self.post(review+'/restore', 409, proof=proof, confirm='restore')
+        self.assertEqual(original.read_bytes(), b'bad')
+        original.write_bytes(files[0].read_bytes())
+        self.post(review+'/restore', 400, proof=proof, confirm='restore', location='../outside')
+        self.post(review+'/restore', proof=proof, confirm='restore', location='Projects/Recovered')
+        self.assertEqual(self.lib.get_document(key)['organizational_location'], 'Projects/Recovered')
+        self.assertEqual(self.request(replacement+'/revisions/1/download'), files[3].read_bytes())
+
+    def test_TR_V03_inconsistent_record(self):
+        key = self.register().split('/')[-1]
+        self.lib.delete_document(key, confirm=True)
+        review = '/trash/'+key
+        proof = self.proof(review)
+        record = self.lib.trash/key/'deletion.json'
+        record.write_text('{')
+        self.assertIn(b'Integrity problem', self.request('/trash'))
+        page = self.request(review)
+        self.assertNotIn(b'name="proof"', page)
+        self.assertNotIn(str(self.root).encode(), page)
+        self.post(review+'/restore', 409, confirm='restore', proof=proof)
+        self.assertEqual(record.read_text(), '{')
+        self.assertEqual(self.lib.list_documents(), [])
+
+    def test_TR_V05_resume(self):
+        from dms import registry
+        key = self.register().split('/')[-1]
+        self.lib.delete_document(key, confirm=True)
+        review = '/trash/'+key
+        proof = self.proof(review)
+        with patch.object(registry, 'put', side_effect=OSError('SQL interruption')):
+            self.post(review+'/restore', 503, proof=proof, confirm='restore', location='Recovered')
+        page = self.request(review)
+        self.assertIn(b'Restoration pending', page)
+        self.assertIn(b'Resume restoration', page)
+        self.assertIn(b'Recovered', page)
+        self.assertNotIn(key.encode(), self.request('/'))
+        self.post(review+'/restore', 400, proof=proof, confirm='restore')
+        self.post(review+'/restore', 400, proof=self.proof(review), confirm='restore', location='Changed')
+        self.post(review+'/restore', proof=self.proof(review), confirm='restore')
+        self.assertEqual(self.lib.get_document(key)['organizational_location'], 'Recovered')
+        self.assertEqual(len(self.lib.list_documents()), 1)
+
+    def test_TR_V06_request_protection(self):
+        key = self.register().split('/')[-1]
+        self.lib.delete_document(key, confirm=True)
+        review = '/trash/'+key
+        proof = self.proof(review)
+        restore = review+'/restore'
+        self.request(restore, 404)
+        self.post(restore, 403, token='wrong', proof=proof, confirm='restore')
+        self.post(restore, 400, proof=proof)
+        self.post(restore, 400, proof='invalid', confirm='restore')
+        other = self.register(3).split('/')[-1]
+        self.lib.delete_document(other, confirm=True)
+        self.post('/trash/'+other+'/restore', 400, proof=proof, confirm='restore')
+        self.assertEqual(self.lib.lifecycle_state(other), 'deleted')
+        self.post(review+'/purge', 404)
+        self.assertEqual(self.lib.lifecycle_state(key), 'deleted')
+        self.lib.restore_document(key, confirm=True)
+        self.lib.delete_document(key, confirm=True)
+        self.post(restore, 400, proof=proof, confirm='restore')
+        self.assertEqual(self.lib.lifecycle_state(key), 'deleted')
+
+
 class PublicOrigin(unittest.TestCase):
     host = 'my-ai-eval.test:8675'
     origin = 'https://' + host
@@ -427,6 +552,23 @@ class PublicOrigin(unittest.TestCase):
                 self.start('https://docs.example' + suffix)
                 self.send('/', [('Host', host)])
                 self.edit([host], ['https://' + host], 303)
+
+
+    def test_TR_V06_proxy(self):
+        self.start(self.origin)
+        self.lib.delete_document(self.key, confirm=True)
+        path = '/trash/'+self.key
+        page = self.send(path, [('Host', self.host)])
+        proof = re.search(b'name="proof" value="([^"]+)"', page)[1].decode()
+        for host, origin, token in [('other.test', self.origin, self.http.token),
+                                    (self.host, 'http://'+self.host, self.http.token),
+                                    (self.host, self.origin, '')]:
+            body = urlencode(dict(proof=proof, confirm='restore', token=token)).encode()
+            self.send(path+'/restore', [('Host', host), ('Origin', origin)], 403, body)
+            self.assertEqual(self.lib.lifecycle_state(self.key), 'deleted')
+        body = urlencode(dict(proof=proof, confirm='restore', token=self.http.token)).encode()
+        self.send(path+'/restore', [('Host', self.host), ('Origin', self.origin)], 303, body)
+        self.assertEqual(self.lib.lifecycle_state(self.key), 'active')
 
 
 if __name__ == '__main__':

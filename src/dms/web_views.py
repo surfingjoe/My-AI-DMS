@@ -8,7 +8,7 @@ def page(title, body):
 <title>{e(title)} · My-AI</title><link rel="stylesheet" href="/dms.css">
 <header><nav><strong>My-AI <small>Evaluation</small></strong>
 <a href="/">Home</a><a href="/register">Register document</a>
-<a href="/categories">Manage Categories</a><a href="/verify">Integrity</a></nav></header>
+<a href="/trash">Trash</a><a href="/categories">Manage Categories</a><a href="/verify">Integrity</a></nav></header>
 <main><h1>{e(title)}</h1>{body}</main></html>"""
 
 
@@ -103,7 +103,7 @@ def deletion(d, token, proof):
     <dt>UUID</dt><dd>{d['document_id']}</dd></dl>
     <p>The entire registration and all revisions will move to recoverable Trash.
     The document will disappear from search and its links will stop serving files.
-    Recovery requires the local CLI.</p>
+    Review and restore it from Trash.</p>
     <form class="row" method="post" action="{path}/delete">
     <input type="hidden" name="token" value="{token}">
     <input type="hidden" name="proof" value="{proof}">
@@ -150,3 +150,83 @@ def manage_categories(catalog, token):
                              'Confirm removal of this unused category</label>', 'remove', 'Remove', key))
         body.append('</section>')
     return page('Manage Categories', ''.join(body))
+
+
+TRASH_STATES = {
+    'deleted': 'Recoverable',
+    'deletion_pending': 'Deletion pending',
+    'restore_pending': 'Restoration pending',
+    'integrity_error': 'Integrity problem',
+}
+TRASH_WARNING = ('<p role="alert">Restoration is blocked. Run Integrity and review the registry '
+                 'with the local recovery procedure before retrying.</p>')
+
+
+def trash_category(item):
+    category = item['category']
+    if category is None:
+        return 'Unclassified'
+    return category['name'] + ('' if category['active'] else ' (inactive)')
+
+
+def trash(report):
+    rows = []
+    for key, item in report['entries'].items():
+        doc = item.get('document')
+        name = e(doc['document_name']) if doc else 'Unverified document'
+        category = e(trash_category(item)) if doc else '—'
+        count = len(item['revisions']) if doc else '—'
+        state = TRASH_STATES[item['state']]
+        rows.append(f"""<tr><td><a href="/trash/{key}">{name}</a><div>{key}</div></td>
+        <td>{category}</td><td>{count}</td><td>{e(item.get('deleted_at', '—'))}</td><td>{state}</td></tr>""")
+    warning = TRASH_WARNING if report['blocked'] else ''
+    if not rows:
+        return page('Trash', warning+'<p>Trash is empty.</p>')
+    return page('Trash', warning+f"""<p>Open a document to inspect its history and review restoration.</p>
+    <section><table><tr><th>Document and UUID</th><th>Category</th><th>Revisions</th>
+    <th>Deletion recorded</th><th>Status</th></tr>{''.join(rows)}</table></section>""")
+
+
+def trash_detail(item, token, proof, blocked):
+    key = item['document_id']
+    state = item['state']
+    status = TRASH_STATES[state]
+    if state == 'integrity_error':
+        return page(status, f'<p>Cannot verify Trash entry {key}.</p>'+TRASH_WARNING)
+    d = item['document']
+    associations = ''.join(f'<li>{e(a)}</li>' for a in d['organizational_associations'])
+    rows = []
+    for r in reversed(item['revisions']):
+        n = r['revision_sequence']
+        current = ' · Current' if n == d['current_revision'] else ''
+        note = r['revision_note']
+        text = 'None supplied' if note is None else e(note) or '(empty)'
+        rows.append(f"""<tr><td>{n}{current}</td><td>{e(r['submitted_at'])}</td>
+        <td>{e(r['original_filename'])}<div>Revision note · {text}</div>
+        <div>UUID · {e(r['revision_id'])}</div><div>{r['file_size']} bytes</div>
+        <div>SHA-256 · {e(r['sha256'])}</div></td></tr>""")
+    body = f"""<p><a href="/trash">Back to Trash</a> · {status}</p>
+    <dl><dt>UUID</dt><dd>{key}</dd><dt>Purpose</dt><dd>{e(d['purpose'])}</dd>
+    <dt>Category</dt><dd>{e(trash_category(item))}</dd>
+    <dt>Associations</dt><dd>{'<ul>'+associations+'</ul>' if associations else 'None'}</dd>
+    <dt>Original location</dt><dd>{e(item['original_location'])}</dd>
+    <dt>Registered</dt><dd>{e(d['registered_at'])}</dd>
+    <dt>Deletion recorded</dt><dd>{e(item['deleted_at'])}</dd></dl>
+    <h2>Revision history</h2><section><table><tr><th>Revision</th><th>Submitted</th>
+    <th>Original file and integrity</th></tr>{''.join(rows)}</table></section>"""
+    if blocked:
+        body += TRASH_WARNING
+    elif state == 'deletion_pending':
+        body += '<p>Deletion is incomplete. Use the local verification and reconciliation procedure before restoring.</p>'
+    else:
+        resume = state == 'restore_pending'
+        label = 'Resume restoration' if resume else 'Restore document'
+        fields = f'<input type="hidden" name="proof" value="{proof}">'
+        fields += f'<p>Restore all revisions under the original UUID to {e(item["destination"])}.</p>'
+        if not resume:
+            fields += ('<label>Alternate location (optional)<input name="location" placeholder="Projects/Recovered">'
+                       '</label><p>Leave blank to use the original location. Existing documents cannot be overwritten.</p>')
+        fields += ('<label><input type="checkbox" name="confirm" value="restore" required> '
+                   'I confirm restoration of this document and all revisions.</label>')
+        body += '<h2>'+label+'</h2>'+form(f'/trash/{key}/restore', token, fields, label)
+    return page(d['document_name'], body)

@@ -67,11 +67,31 @@ from backup. Rebuilding cannot reconstruct missing definitions from UUIDs.
 
 Run `dms_local delete "$key"` to preview and exit nonzero with no change. Check the name, location, count and UUID. After approval use `dms_local delete "$key" --confirm`. In the UI review the confirmation and cancel or confirm. All revisions leave active use together. Old browser document links return 410 while the slot exists. Reusing the name creates a different UUID.
 
-For authorized recovery stop other operations, back up the entire root and inspect Trash/<UUID>/deletion.json, verify and reconcile. Run `dms_local restore "$key" --confirm`. If occupied, choose a free location using `--location Projects/Recovered`. Never overwrite a replacement. Check show, history, saved reference, exported hashes, verify and reconcile afterward. Trash browsing and restoration have no web interface.
+### Restore from the browser
+
+1. Open **Trash** and select a document. Check its UUID, original location,
+   deletion timestamp, category, associations and revision notes. The history
+   includes each original filename, submission time, size, UUID and SHA-256.
+2. For a **Recoverable** entry, leave the alternate location blank to restore
+   the original registration. If the destination is occupied, choose a free
+   relative location such as `Projects/Recovered`. Only the location changes.
+3. Check the confirmation box and choose **Restore document**. The original
+   document page opens on success. Check the history and registry entry.
+
+If a request fails, check both Trash and Home before retrying. **Restoration
+pending** allows a fresh review and **Resume restoration** at the recorded
+destination only. **Deletion pending** requires local review. An **Integrity
+problem** or a blocked registry disables restoration. Preserve the library,
+run Integrity, and follow the recovery procedure below. Never move folders
+manually to clear a warning.
+
+### Local recovery
+
+For authorized recovery stop other operations, back up the entire root and inspect Trash/<UUID>/deletion.json, verify and reconcile. Run `dms_local restore "$key" --confirm`. If occupied, choose a free location using `--location Projects/Recovered`. Never overwrite a replacement. Check show, history, saved reference, exported hashes, verify and reconcile afterward.
 
 ## Recovery
 
 1. Preserve a full copy before intervention. Run `dms_local verify` for active and retained integrity, then `dms_local reconcile` for SQL differences, pending deletions and staging. Review .dms/integrity.log. Leave locks, ambiguous folders and SQLite journals intact.
-2. With sound authority and reviewed differences, `dms_local reconcile --repair` updates SQL, including removing stale rows after a completed Trash move. This leaves retained content deleted. For an intent with the original still active, inspect the intact registration before authorizing restore to cancel deletion. For interrupted restore repeat the recorded destination. After slot archival reconcile any missing SQL update.
+2. With sound authority and reviewed differences, `dms_local reconcile --repair` updates SQL, including removing stale rows after a completed Trash move. This leaves retained content deleted. For an intent with the original still active, inspect the intact registration before authorizing restore to cancel deletion. For interrupted restore repeat the recorded destination. A committed SQL row with a matching restore intent remains hidden until the slot is archived. Resume the reviewed restore to finish. For older interrupted operations with an archived slot and missing SQL row, review reconciliation first.
 3. For missing or unusable SQL, `dms_local rebuild` creates a candidate, checks SQLite integrity, foreign keys and inventory, and normally installs only a clean result. Sidecars block replacement. Preserve previous-* backups. With issues the default leaves a separate candidate. Only after explicit review, `rebuild --allow-incomplete` permits verified records alone. Check installed even on nonzero exit. Never use this to bypass deletion conflicts.
 4. If authority is damaged, stop and investigate against a known-good independent backup. Reconstruction cannot recreate lost bytes, adopt stray revisions or infer missing Trash records.

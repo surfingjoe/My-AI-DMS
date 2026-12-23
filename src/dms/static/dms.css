@@ -26,5 +26,5 @@ a.danger{color:#942a26}button.danger{background:#942a26}
 .category h2{margin:0 0 .75rem;font-size:1.15rem}
 .category form{display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;border:0;padding:.5rem 0}
 .category label{margin:0}
-.category input[type=checkbox]{display:inline;width:auto}
+input[type=checkbox]{display:inline;width:auto}
 .category form:last-child button{background:#942a26}

@@ -31,7 +31,7 @@ Revision JSON contains document_id, revision_id, revision_sequence, original_fil
 
 `storage.py` handles path checks, unique JSON keys, SHA-256, synchronized writes and renames. Under an exclusive advisory lock, submission checks existing state, copies and hashes into staging, verifies the copy, writes metadata and publishes a directory. A subsequent revision also updates document.json after publishing its folder. SQL replacement commits afterward. Shared reads scan authority and compare registry data. An individual lookup checks the requested pair. Listing compares all verified pairs.
 
-Deletion first publishes a durable record with UUID, name, original location, revision count and deletion time. This reserves the UUID even before the move. After moving and validating the tree, DMS removes active SQL rows. Restore records intent, moves the tree back, updates metadata and SQL, and archives the slot under .dms/restored-* before SQL commit. These filesystem and SQL steps can be interrupted independently. See [recovery](User-Guide.md#recovery).
+Deletion first publishes a durable record with UUID, name, original location, revision count and deletion time. This reserves the UUID even before the move. After moving and validating the tree, DMS removes active SQL rows. Restore records intent, moves the tree back, verifies metadata and originals, commits the checked SQL rows and then archives the slot under .dms/restored-*. These filesystem and SQL steps can be interrupted independently. See [recovery](User-Guide.md#recovery).
 
 ## WP-02 category storage
 
@@ -50,3 +50,19 @@ reads use the two fixed initial definitions without rewriting registrations.
 First category assignment or catalog change materializes the catalog and upgrades the derived index
 under the exclusive library lock. Rebuild uses the same catalog. Backup must
 include the complete library root, including Categories, Trash and .dms.
+
+## WP-03 recovery boundary
+
+The Trash view uses the existing identity scan, category catalog and SQL
+comparison under a shared lock. A damaged slot remains visible by UUID.
+If verification fails, the view disables restoration. Pending deletions
+require local review. Verified restore intents can resume at the recorded
+destination. A new restore can use a free alternate location.
+
+The handler checks the signed review and passes the reviewed entry to the
+core. The exclusive lock covers a fresh comparison, destination checks,
+publication, original verification, SQL commit and final slot archival.
+An existing slot reserves the UUID even when the tree and committed SQL
+row are already on the active side. Normal listing, strict inventory and
+direct retrieval exclude the document until that slot leaves Trash.
+A retry after SQL commit verifies the same tree and finishes archival.

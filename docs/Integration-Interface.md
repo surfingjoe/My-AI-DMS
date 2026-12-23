@@ -33,7 +33,8 @@ Each operation takes its own lock. Separate calls can observe different states. 
 | remove_category(key, confirm=True) | Remove only an unreferenced definition and return its UUID |
 | relocate(key, location) | Updated registration |
 | delete_document(key, *, confirm=False, expected=None) | Requires True, optionally compares prior registration snapshot, returns deletion record |
-| restore_document(key, *, confirm=False, location=None) | Requires True, returns restored registration |
+| trash_inventory() | Shared-lock report with entries keyed by document UUID and a blocked flag. Entries distinguish deleted, deletion_pending, restore_pending and integrity_error. Only verified entries include history. |
+| restore_document(key, *, confirm=False, location=None, expected=None) | Requires explicit confirmation. A supplied reviewed entry is checked under the write lock. Returns the restored registration. |
 | verify() | verified active count and issues |
 | reconcile(repair=False) | verified, issues, differences, repaired, pending_deletions and staging |
 | rebuild_registry(allow_incomplete=False) | verified, issues, candidate, installed and optional previous path |
@@ -54,4 +55,11 @@ Supply one `https://hostname[:port]` with a lowercase ASCII DNS name. Labels use
 
 Serve the site at the root. Forward the original Host and Origin unchanged. DMS requires exactly one matching Host and, for POST, exactly one matching Origin and a valid form token. Header values must match the canonical forms above. Configuring HTTPS replaces the local HTTP origin. Links, form targets and redirects remain relative to the browser origin.
 
-HTTP serves browser pages and form submissions under /, /register, /categories, /verify and /documents/<UUID> including current and revisions/<sequence>/download. No supported REST contract, authentication exchange, event feed or My-AI adapter exists.
+HTTP serves browser pages and form submissions under /, /register, /categories, /trash, /verify and /documents/<UUID> including current and revisions/<sequence>/download. No supported REST contract, authentication exchange, event feed or My-AI adapter exists.
+
+The HTML Trash registry links to `/trash/<UUID>`. The review form submits
+only by POST to `/trash/<UUID>/restore`. It uses the existing human-interface
+authorization boundary. It offers no download of retained originals, purge
+action or machine endpoint. A successful submission redirects to the active
+document under its original UUID. If a request is interrupted, refresh Trash
+and check the active registration before retrying.

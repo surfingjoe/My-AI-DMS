@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 from . import DocumentLibrary, Error
 from . import web_views as v
-from .storage import component
+from .storage import component, location as validate_location
 from .library import DestinationConflict
 from .categories import CategoryError
 
@@ -60,6 +60,7 @@ def issue_text(issue, home):
 
 
 DOC = re.compile(r'/documents/([0-9a-f-]{36})(?:/(.*))?')
+TRASH = re.compile(r'/trash/([0-9a-f-]{36})(/restore)?')
 CSS = Path(__file__).with_name('static')/'dms.css'
 
 
@@ -133,6 +134,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         path = self.path.split('?',1)[0]
         self.operation = {'/':'Cannot load the registry', '/register':'Cannot register document',
+                          '/trash':'Cannot inspect Trash', 'restore':'Cannot restore document',
                           '/verify':'Cannot verify the library', 'edit':'Cannot update registration',
                           'revise':'Cannot submit revision', 'relocate':'Cannot relocate document',
                           '/categories':'Cannot manage categories', 'delete':'Cannot delete document', 'download':'Cannot download revision'}.get(
@@ -154,8 +156,11 @@ class Handler(BaseHTTPRequestHandler):
         except DeletedDocument:
             return self.send_body(v.page('Document deleted',
                 '<p>This document was deleted or a deletion is pending. Its revisions are unavailable. '
-                'Use the authorized local recovery procedure to investigate.</p>'), status=410)
+                'Review the status in <a href="/trash">Trash</a>.</p>'), status=410)
         except DestinationConflict as exc:
+            if TRASH.fullmatch(path):
+                return self.problem(409, 'The destination is occupied. Nothing was overwritten. '
+                                    'Return to Trash and choose a free location or resolve the conflict.')
             if exc.registered:
                 message = (f'“{exc.name}” is already registered in “{exc.location}”. '
                            'Choose a different name or location. To add a revision, '
@@ -166,8 +171,13 @@ class Handler(BaseHTTPRequestHandler):
         except (FormError, CategoryError) as exc:
             self.problem(400, str(exc))
         except Error as exc:
+            if path == '/trash' or TRASH.fullmatch(path):
+                return self.problem(409, 'Trash could not be verified. Reopen Trash and check Integrity '
+                                    'and the recovery instructions before retrying.')
             self.problem(400, explanation(exc))
         except (ValueError, KeyError, OverflowError):
+            if path == '/trash' or TRASH.fullmatch(path):
+                return self.problem(409, 'Invalid Trash entry or request. Check Integrity and review Trash again.')
             self.problem(400, 'Check the form fields, document reference and revision number. Reopen the form from Home.')
         except (BrokenPipeError, ConnectionResetError):
             return
@@ -176,13 +186,28 @@ class Handler(BaseHTTPRequestHandler):
         except PermissionError:
             self.problem(503, 'Access denied. Check the evaluation account’s permissions for this library.')
         except OSError:
+            if TRASH.fullmatch(path):
+                return self.problem(503, 'Storage operation interrupted. Reopen Trash and check the document '
+                                    'status before retrying. Check available space and permissions.')
             self.problem(503, 'Storage or transfer failed. Check available space and document history before retrying.')
         except Exception:
             self.problem(500, 'An unexpected error interrupted this operation. Check document history before retrying.')
 
     do_GET = do_POST = handle_request
 
+    def restore_proof(self, item):
+        return self.signature('restore:', json.dumps(item, sort_keys=True))
+
     def show(self, path, query):
+        if path == '/trash':
+            return self.send_body(v.trash(self.lib.trash_inventory()))
+        trash = TRASH.fullmatch(path)
+        if trash and not trash[2]:
+            report = self.lib.trash_inventory()
+            item = report['entries'].get(trash[1])
+            if item is None:
+                return self.problem(404, 'This document is no longer in Trash.')
+            return self.send_body(v.trash_detail(item, self.token, self.restore_proof(item), report['blocked']))
         if path == '/categories':
             return self.send_body(v.manage_categories(self.lib.list_categories(), self.token))
         if path == '/register.js':
@@ -244,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.signature('delete:', json.dumps(d,sort_keys=True))
 
     def signature(self, key, notice):
-        return hmac.digest(self.token.encode(), (key+notice).encode(), 'sha256').hex()
+        return hmac.digest(self.server.signing_key, (key+notice).encode(), 'sha256').hex()
 
     def location(self, f):
         old, new = f.get('existing',''), f.get('new','')
@@ -257,7 +282,9 @@ class Handler(BaseHTTPRequestHandler):
     def submit(self, path):
         match = DOC.fullmatch(path)
         key, action = match.groups() if match else (None, path)
-        if path not in ('/register','/verify','/categories') and not (match and action in ('revise','edit','relocate','delete')):
+        trash = TRASH.fullmatch(path)
+        if not (trash and trash[2]) and path not in ('/register','/verify','/categories') and not (
+                match and action in ('revise','edit','relocate','delete')):
             return self.problem(404,'Unknown operation')
         upload = path == '/register' or action == 'revise'
         lengths = self.headers.get_all('Content-Length',[])
@@ -280,6 +307,26 @@ class Handler(BaseHTTPRequestHandler):
                 f = params(body.decode())
             if not secrets.compare_digest(f.pop('token','').encode(),self.token.encode()):
                 return self.problem(403,'Invalid form token. Reload the form.')
+            if trash:
+                key = trash[1]
+                check(f.get('confirm') == 'restore', 'Confirm restoration before continuing.')
+                report = self.lib.trash_inventory()
+                item = report['entries'].get(key)
+                if report['blocked'] or not item or item['state'] not in ('deleted', 'restore_pending'):
+                    return self.problem(409, 'Restoration unavailable. Review the status in Trash and run Integrity.')
+                check(secrets.compare_digest(f.get('proof','').encode(), self.restore_proof(item).encode()),
+                      'Trash entry changed or confirmation invalid. Review it again in Trash.')
+                location = f.get('location') or None
+                check(not location or item['state'] == 'deleted', 'Resume at the recorded destination.')
+                if location:
+                    try:
+                        validate_location(location)
+                    except Error:
+                        return self.problem(400, 'Use a relative location without empty, dot or parent segments.')
+                self.lib.restore_document(key, confirm=True, location=location, expected=item)
+                notice = 'Document and all revisions restored.'
+                return self.send_body(b'', status=303, Location=f'/documents/{key}?notice={quote(notice)}'
+                                      f'&signature={self.signature(key, notice)}')
             if path == '/categories':
                 operation = f['operation']
                 if operation == 'create':
@@ -355,6 +402,7 @@ def server(root, port):
     http.expected_host = http.origin.split('://', 1)[1]
     http.library = DocumentLibrary(root)
     http.token = secrets.token_urlsafe()
+    http.signing_key = secrets.token_bytes(32)
     return http
 
 

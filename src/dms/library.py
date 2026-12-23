@@ -269,6 +269,10 @@ class DocumentLibrary:
                 issues.append(f'Conflicting identity {uid}')
                 for key in keys:
                     valid.pop(key, None)
+                    if deleted is not None:
+                        deleted.pop(key, None)
+                    if pending is not None:
+                        pending.pop(key, None)
         for issue in issues:
             self.log(issue)
         return valid, issues
@@ -316,6 +320,10 @@ class DocumentLibrary:
         self._check_catalog(db)
         active, issues = self.scan(deleted=deleted, pending=pending)
         check(not issues, issues)
+        return self._compare_registry(db, active, deleted, pending)
+
+    @staticmethod
+    def _compare_registry(db, active, deleted, pending):
         check(db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok', 'Registry integrity failure')
         stored = dict(registry.inventory(db))
         check(not db.execute('PRAGMA foreign_key_check').fetchall(), 'Registry foreign key conflict')
@@ -358,6 +366,9 @@ class DocumentLibrary:
         if not partial:
             check(not issues, issues)
         stored = dict(registry.inventory(db))
+        if partial and stored.keys() & self._slots().keys():
+            # An interrupted move can leave a matching SQL row under reservation.
+            return self._snapshot(db)[0]
         check(valid == stored and not db.execute('PRAGMA foreign_key_check').fetchall(),
               'Registry mismatch, run reconcile')
         return stored
@@ -648,6 +659,41 @@ class DocumentLibrary:
               and record['revision_count'] == len(d['accepted_revision_ids']), 'Deletion record mismatch')
         return record, self.inspect(folder, d, retained=True)
 
+    def _trash_entry(self, key, slot, deleted, pending, catalog):
+        if key in pending:
+            state, pair = pending[key]
+        elif key in deleted:
+            state, pair = 'deleted', deleted[key]
+        else:
+            return dict(document_id=key, state='integrity_error')
+        d, revs = pair
+        record = read(slot/'deletion.json')
+        destination = record['original_location']
+        if state == 'restore_pending':
+            destination = read(slot/'restore.json')['organizational_location']
+        return dict(document_id=key, state=state, document=d,
+                    category=catalog.get(d.get('category_id')),
+                    deleted_at=record['deleted_at'], original_location=record['original_location'],
+                    destination=destination,
+                    revisions=[{k: v for k, v in r.items() if k != 'storage_path'} for r in revs])
+
+    def trash_inventory(self):
+        """Inspect under one shared lock. Keep damaged slots visible but block writes."""
+        with self.lock(), registry.connect(self.db) as db:
+            slots = self._slots()
+            deleted, pending = {}, {}
+            active, issues = self.scan(deleted=deleted, pending=pending)
+            catalog = categories.load(self.categories)
+            blocked = bool(issues)
+            try:
+                self._check_catalog(db)
+                self._compare_registry(db, active, deleted, pending)
+            except Error:
+                blocked = True
+            items = {key: self._trash_entry(key, slot, deleted, pending, catalog)
+                     for key, slot in sorted(slots.items())}
+            return dict(entries=items, blocked=blocked)
+
     def delete_document(self, key, *, confirm=False, expected=None):
         check(confirm is True, 'Explicit deletion confirmation required')
         key = identity(key)
@@ -673,7 +719,7 @@ class DocumentLibrary:
             registry.remove(db, key)
         return record
 
-    def restore_document(self, key, *, confirm=False, location=None):
+    def restore_document(self, key, *, confirm=False, location=None, expected=None):
         """Restore verified content or finish recovery of a move interrupted before commit."""
         check(confirm is True, 'Explicit restoration confirmation required')
         key = identity(key)
@@ -682,6 +728,13 @@ class DocumentLibrary:
             check(slot is not None, 'No matching Trash record')
             # Validate all claims before allowing this slot to move or resume.
             _, deleted, pending = self._snapshot(db)
+            if expected is not None:
+                reviewed = self._trash_entry(key, slot, deleted, pending, categories.load(self.categories))
+                check(reviewed['state'] in ('deleted', 'restore_pending') and reviewed == expected,
+                      'Trash entry changed. Review restoration again.')
+                if reviewed['state'] == 'restore_pending':
+                    check(location in (None, reviewed['destination']), 'Repeat the original recovery destination')
+                    location = reviewed['destination']
             pair = deleted[key] if key in deleted else pending[key][1]
             d = pair[0]
             contents = entries(slot)
@@ -720,5 +773,9 @@ class DocumentLibrary:
                 write(target/'document.json', d)
             pair = self.inspect(target, d)
             registry.put(db, *pair)
+            check(dict(registry.inventory(db)).get(key) == pair, 'Registry mismatch after restoration')
+            # Keep the intent and UUID reservation until the SQL row is durable.
+            # A failed final rename can be retried without exposing the document.
+            db.commit()
             publish(slot, self.state/f'restored-{key}-{uuid4()}')
         return d
